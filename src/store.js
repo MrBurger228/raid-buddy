@@ -34,6 +34,8 @@ function emptyProgress() {
     have: {},         // itemId -> сколько уже есть (для списка нужного)
     kappa: {},        // itemId -> true (сдано / найдено)
     markers: {},      // mapId -> [{id, x, z, y, text, color}]
+    deferred: {},     // taskId -> true (квест отложен: не показывать в плане и на карте)
+    fav: {},          // itemId -> true (избранные предметы)
     logCursor: '',    // время последней обработанной записи лога
   };
 }

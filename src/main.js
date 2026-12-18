@@ -246,7 +246,7 @@ const ctx = {
     const bundle = data.bundles[store.mode()];
     for (const op of body.ops || []) {
       const { section, key, value } = op;
-      if (!['tasks', 'objectives', 'hideout', 'have', 'kappa', 'markers'].includes(section)) continue;
+      if (!['tasks', 'objectives', 'hideout', 'have', 'kappa', 'markers', 'deferred', 'fav'].includes(section)) continue;
       if (value === null || value === undefined || value === false || value === 0) delete p[section][key];
       else p[section][key] = value;
       if (section === 'tasks' && (value === 'active' || value === 'done') && op.cascade !== false) {

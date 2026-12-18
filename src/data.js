@@ -156,13 +156,46 @@ function pick(obj, keys) {
   return out;
 }
 
+
+// Группы предметов для тир-листов и слоёв лута на карте (по категориям tarkov.dev)
+const GROUPS = [
+  ['valuables', ['jewelry']],
+  ['keys', ['mechanical-key', 'keycard', 'key']],
+  ['injectors', ['stimulant']],
+  ['meds', ['medikit', 'medical-supplies', 'drug', 'meds', 'medical-item']],
+  ['food', ['food', 'drink', 'food-and-drink']],
+  ['ammo', ['ammo', 'ammo-container']],
+  ['plates', ['armor-plate', 'plates']],
+  ['rigs', ['plate-carrier']],
+  ['armor', ['armor', 'body-armor']],
+  ['rigs', ['chest-rig']],
+  ['helmets', ['helmet']],
+  ['headphones', ['headphones', 'head-set']],
+  ['backpacks', ['backpack']],
+  ['containers', ['common-container', 'locking-container']],
+  ['weapons', ['weapon']],
+  ['mods', ['weapon-mod', 'gear-mod', 'functional-mod', 'essential-mod']],
+  ['tech', ['electronics', 'battery', 'info']],
+  ['bpdocs', ['battle-pass-document']],
+  ['flyer', ['flyer']],
+  ['barter', ['household-goods', 'fuel', 'building-material', 'tool', 'repair-kits', 'medical-supplies-barter', 'barter-item', 'other']],
+];
+function itemGroup(it, catNorm) {
+  const chain = (it.categories || []).map((c) => catNorm[typeof c === 'string' ? c : c && c.id]).filter(Boolean);
+  for (const [g, list] of GROUPS) if (chain.some((n) => list.includes(n))) return g;
+  return null;
+}
+
 function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
   const traderList = Object.values(traders.traders || traders);
   const outTraders = {};
   for (const t of traderList) {
-    outTraders[t.id] = { id: t.id, name: t.name, norm: t.normalizedName, img: t.imageLink, levels: (t.levels || []).length };
+    outTraders[t.id] = { id: t.id, name: t.name, norm: t.normalizedName, img: t.imageLink, levels: (t.levels || []).length,
+      reset: t.resetTime ? Date.parse(t.resetTime) || null : null };
   }
 
+  const catNorm = {};
+  for (const c of Object.values(items.itemCategories || {})) if (c && c.id) catNorm[c.id] = c.normalizedName;
   const outItems = {};
   for (const it of Object.values(items.items)) {
     const sells = (it.sellToTrader || []).filter((s) => s.priceRUB > 0);
@@ -173,7 +206,7 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
       t: it.types || [], base: it.basePrice,
       avg: it.avg24hPrice || null, low: it.lastLowPrice || null,
       chg: it.changeLast48hPercent || 0, offers: it.lastOfferCount || 0,
-      fleaLvl: it.minLevelForFlea, wiki: it.wikiLink,
+      fleaLvl: it.minLevelForFlea, wiki: it.wikiLink, g: itemGroup(it, catNorm),
       sell: bestSell ? { tr: bestSell.trader, p: bestSell.priceRUB } : null,
       buy: (it.buyFromTrader || []).map((b) => ({ tr: b.trader, p: b.priceRUB, lvl: b.minTraderLevel, task: !!b.taskUnlock, lim: b.buyLimit })),
     };
@@ -253,6 +286,13 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
         .map((s) => ({ position: s.position, sides: s.sides })),
       containers: (m.lootContainers || []).map((c) => ({ c: c.lootContainer, position: c.position })),
       stationary: (m.stationaryWeapons || []).map((s) => ({ position: s.position })),
+      snipers: (m.spawns || []).filter((s) => /snipe/i.test(s.zoneName || '')).map((s) => ({ position: s.position })),
+      switches: (m.switches || []).filter((w) => w.position).map((w) => ({ name: w.name, position: w.position })),
+      loose: (m.lootLoose || []).filter((l) => l.position && (l.items || []).length).map((l) => {
+        const ids = (l.items || []).map((i) => (typeof i === 'string' ? i : i.id)).filter((id) => outItems[id]);
+        ids.sort((a, b) => (outItems[b].avg || outItems[b].base || 0) - (outItems[a].avg || outItems[a].base || 0));
+        return { position: l.position, items: ids.slice(0, 8), gs: [...new Set(ids.map((id) => outItems[id].g).filter(Boolean))] };
+      }).filter((l) => l.items.length),
     };
   }
   const containerNames = {};
@@ -277,6 +317,7 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
     traders: outTraders, items: outItems, tasks: outTasks, questItems, mobs, maps: outMaps, containerNames, stations,
     flea: { minLevel: flea.minPlayerLevel, fee: [flea.sellOfferFeeRate, flea.sellRequirementFeeRate] },
     collectorTask: '5c51aac186f77432ea65c552',
+    goons: (maps.goonReports || []).slice(0, 10).map((g) => ({ map: g.map && (g.map.id || g.map), t: Number(g.timestamp) || Date.parse(g.timestamp) || null })),
   };
 }
 
