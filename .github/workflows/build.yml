@@ -1,0 +1,119 @@
+name: Сборка Windows и Android
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# по умолчанию только чтение; право публиковать релиз есть только у шага release
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Установка зависимостей
+        run: npm ci
+
+      - name: Проверки
+        run: npm run check
+
+      - name: Сборка установщика и портативной версии
+        run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RaidBuddy-windows
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest.yml
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Подготовка приложения
+        working-directory: mobile
+        run: |
+          npm ci
+          npm run sync
+
+      - name: Сборка APK
+        working-directory: mobile/android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          RB_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$RB_KEYSTORE_PASSWORD" ]; then
+            echo "::warning::Нет секретов ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD — APK не собран."
+            exit 0
+          fi
+          export RB_KEYSTORE="$RUNNER_TEMP/raidbuddy.keystore"
+          echo "$KEYSTORE_B64" | base64 -d > "$RB_KEYSTORE"
+          VERSION="$(node -p "require('../../package.json').version")"
+          CODE="$(node -p "const [a,b,c]=require('../../package.json').version.split('.').map(Number); a*10000+b*100+c")"
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon -PrbVersionName="$VERSION" -PrbVersionCode="$CODE"
+          mkdir -p ../../dist
+          cp app/build/outputs/apk/release/app-release.apk "../../dist/RaidBuddy-Android-$VERSION.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RaidBuddy-android
+          path: dist/*.apk
+          if-no-files-found: warn
+
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Релиз (новая версия из package.json)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="v$(node -p "require('./package.json').version")"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Релиз $VERSION уже есть — пропускаю. Поднимите version в package.json для нового релиза."
+            exit 0
+          fi
+          ls -la dist
+          shopt -s nullglob
+          gh release create "$VERSION" dist/RaidBuddy-Setup-*.exe dist/RaidBuddy-Setup-*.exe.blockmap dist/latest.yml dist/RaidBuddy-Portable-*.exe dist/RaidBuddy-Android-*.apk \
+            --target "$GITHUB_SHA" \
+            --title "Raid Buddy $VERSION" \
+            --notes-file .github/release-notes.md

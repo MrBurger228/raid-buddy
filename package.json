@@ -1,0 +1,83 @@
+{
+  "name": "raid-buddy",
+  "productName": "Raid Buddy",
+  "version": "1.2.2",
+  "description": "Бесплатный помощник для Escape from Tarkov: карта с позицией, квесты, цены, хайдаут, Каппа",
+  "main": "src/main.js",
+  "author": "MrBurger228",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "check": "node test/selftest.js",
+    "dist": "electron-builder --win --x64 --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "leaflet": "^1.9.4",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.mrburger228.raidbuddy",
+    "productName": "Raid Buddy",
+    "copyright": "MrBurger228",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "!test/**"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "executableName": "RaidBuddy",
+      "artifactName": "RaidBuddy-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Raid Buddy",
+      "installerLanguages": [
+        "ru_RU"
+      ],
+      "language": "1049",
+      "artifactName": "RaidBuddy-Setup-${version}.${ext}",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": {
+      "artifactName": "RaidBuddy-Portable-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "MrBurger228",
+        "repo": "raid-buddy",
+        "releaseType": "release"
+      }
+    ]
+  }
+}

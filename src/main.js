@@ -1,0 +1,462 @@
+// Главный процесс Raid Buddy.
+const { app, BrowserWindow, globalShortcut, shell, dialog, Menu, Tray, nativeImage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { Store } = require('./store');
+const { DataManager } = require('./data');
+const { GameWatcher } = require('./gamewatch');
+const { createHandler, listen } = require('./server');
+const { createUpdater } = require('./updater');
+
+if (!app.requestSingleInstanceLock()) { app.quit(); }
+
+const logLines = [];
+function log(msg) {
+  const line = `[${new Date().toLocaleTimeString('ru-RU')}] ${msg}`;
+  logLines.push(line); if (logLines.length > 300) logLines.shift();
+  console.log(line);
+  broadcast('log', line);
+}
+
+let store, data, watcher, mainWin, quickWin, localServer, phoneServer, localPort, tray;
+let quitting = false;
+let updater = null;
+const listeners = [];
+function broadcast(event, payload) { for (const fn of listeners) fn(event, payload); }
+
+const loading = {};     // mode -> Promise
+const raid = { mapId: null, raidId: null, phase: 'menu', startedAt: null, loadingAt: null, endedAt: null };
+let positions = [];     // позиции текущего рейда
+let gameStatus = {};
+
+function ensureBundle(mode) {
+  mode = mode === 'pve' ? 'pve' : 'regular';
+  if (!loading[mode]) {
+    loading[mode] = data.load(mode, { staleOk: true }).then((r) => {
+      if (r.stale) {
+        // окно уже открыто на данных из кэша — свежие цены подгружаем в фоне
+        data.load(mode).then(() => broadcast('data', { mode })).catch((err) => log(`Не удалось обновить данные: ${err.message}`));
+      }
+      return r.bundle;
+    }).catch((err) => {
+      delete loading[mode];
+      log(`Ошибка загрузки данных: ${err.message}`);
+      throw err;
+    });
+  }
+  return loading[mode];
+}
+
+function mapByNameId(nameId) {
+  const b = data.bundles[store.mode()];
+  if (!b || !nameId) return null;
+  return Object.values(b.maps).find((m) => m.nameId.toLowerCase() === nameId.toLowerCase()) || null;
+}
+function mapByScene(scene) {
+  const b = data.bundles[store.mode()];
+  if (!b) return null;
+  return Object.values(b.maps).find((m) => m.scene === scene) || null;
+}
+
+// Когда квест взят, все его обязательные предшественники точно выполнены.
+function markPrereqsDone(progress, bundle, taskId, seen = new Set()) {
+  if (!bundle || seen.has(taskId)) return;
+  seen.add(taskId);
+  const t = bundle.tasks[taskId];
+  if (!t) return;
+  for (const r of t.req) {
+    if ((r.status || []).includes('complete') && progress.tasks[r.task] !== 'done') {
+      progress.tasks[r.task] = 'done';
+      markPrereqsDone(progress, bundle, r.task, seen);
+    }
+  }
+}
+
+function applyTaskEvent(mode, ev) {
+  const progress = store.progress[mode];
+  progress.tasks[ev.taskId] = ev.status;
+  if (ev.status === 'active' || ev.status === 'done') markPrereqsDone(progress, data.bundles[mode], ev.taskId);
+  if (ev.time > (progress.logCursor || '')) progress.logCursor = ev.time;
+}
+
+async function switchMode(mode, reason) {
+  if (store.settings.gameMode === mode) return;
+  store.settings.gameMode = mode;
+  store.save();
+  log(`Режим игры: ${mode === 'pve' ? 'PvE' : 'PvP'}${reason ? ` (${reason})` : ''}`);
+  await ensureBundle(mode).catch(() => {});
+  broadcast('mode', { mode });
+}
+
+function onGameEvent(ev) {
+  switch (ev.type) {
+    case 'mode':
+      if (store.settings.autoGameMode) switchMode(ev.mode, 'по логам игры');
+      break;
+    case 'mapLoading': {
+      const m = mapByScene(ev.scene);
+      raid.phase = 'loading'; raid.loadingAt = Date.now(); raid.startedAt = null; raid.endedAt = null;
+      if (m) raid.mapId = m.id;
+      positions = [];
+      log(`Загрузка карты${m ? `: ${m.name}` : ''}`);
+      broadcast('raid', raidState());
+      break;
+    }
+    case 'mapLoaded': {
+      const m = mapByNameId(ev.nameId);
+      if (m) raid.mapId = m.id;
+      if (ev.raidId && ev.raidId !== raid.raidId) positions = [];
+      raid.raidId = ev.raidId;
+      raid.phase = 'loading';
+      log(`Рейд найден${m ? `: ${m.name}` : ''}`);
+      broadcast('raid', raidState());
+      break;
+    }
+    case 'raidStarted':
+      raid.phase = 'raid'; raid.startedAt = Date.now();
+      log('Рейд начался');
+      broadcast('raid', raidState());
+      break;
+    case 'matchingAborted':
+      raid.phase = 'menu';
+      broadcast('raid', raidState());
+      break;
+    case 'raidEnded':
+      raid.phase = 'menu'; raid.endedAt = Date.now();
+      log('Рейд закончился');
+      broadcast('raid', raidState());
+      break;
+    case 'task': {
+      applyTaskEvent(store.mode(), ev);
+      store.save();
+      const t = data.bundles[store.mode()] && data.bundles[store.mode()].tasks[ev.taskId];
+      const word = { active: 'взят', done: 'выполнен', failed: 'провален' }[ev.status];
+      log(`Квест ${word}: ${t ? t.name : ev.taskId}`);
+      broadcast('progress', { progress: store.current() });
+      break;
+    }
+    default:
+  }
+}
+
+function raidState() { return { ...raid, positions }; }
+
+let phones = 0; // сколько телефонов сейчас на связи
+function onPosition(pos) {
+  let mapId = raid.mapId || store.settings.lastMapId || null;
+  const entry = { ...pos, mapId };
+  positions.push(entry);
+  if (positions.length > 200) positions.shift();
+  log(`Позиция: x ${pos.position.x.toFixed(1)}, z ${pos.position.z.toFixed(1)}, этаж/высота ${pos.position.y.toFixed(1)}`);
+  broadcast('position', entry);
+}
+
+function lanAddresses() {
+  const out = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list || []) {
+      if (a.family === 'IPv4' && !a.internal) out.push(a.address);
+    }
+  }
+  // домашние сети первыми
+  return out.sort((a, b) => (/^192\.168\./.test(b) ? 1 : 0) - (/^192\.168\./.test(a) ? 1 : 0));
+}
+
+async function startPhoneServer() {
+  if (phoneServer) return;
+  const handler = createHandler(ctx, { requireToken: true });
+  try {
+    phoneServer = await listen(handler, '0.0.0.0', store.settings.phonePort);
+    log(`Доступ с телефона включён, порт ${store.settings.phonePort}`);
+  } catch (err) {
+    phoneServer = null;
+    log(`Не удалось открыть порт ${store.settings.phonePort}: ${err.message}`);
+  }
+}
+function stopPhoneServer() {
+  if (!phoneServer) return;
+  phoneServer.close(); phoneServer = null;
+  log('Доступ с телефона выключен');
+}
+
+function registerHotkeys() {
+  globalShortcut.unregisterAll();
+  const s = store.settings;
+  const reg = (acc, fn, name) => {
+    if (!acc) return;
+    try {
+      if (!globalShortcut.register(acc, fn)) log(`Горячая клавиша ${acc} (${name}) занята другой программой`);
+    } catch (err) { log(`Неверная горячая клавиша ${acc}: ${err.message}`); }
+  };
+  reg(s.hotkeySearch, toggleQuick, 'быстрый поиск');
+  reg(s.hotkeyShow, () => {
+    if (!mainWin) return;
+    if (mainWin.isVisible() && mainWin.isFocused()) mainWin.minimize();
+    else { mainWin.show(); mainWin.restore(); mainWin.focus(); }
+  }, 'показать окно');
+}
+
+function toggleQuick() {
+  if (quickWin && !quickWin.isDestroyed()) {
+    if (quickWin.isVisible()) { quickWin.hide(); return; }
+    quickWin.show(); quickWin.focus();
+    quickWin.webContents.send && quickWin.webContents.executeJavaScript('window.focusQuick && window.focusQuick()').catch(() => {});
+    return;
+  }
+  quickWin = new BrowserWindow({
+    width: 560, height: 520, frame: false, alwaysOnTop: true, skipTaskbar: true, resizable: true,
+    backgroundColor: '#14160f', show: false, title: 'Raid Buddy — поиск',
+    webPreferences: { contextIsolation: true },
+  });
+  quickWin.setAlwaysOnTop(true, 'screen-saver');
+  quickWin.loadURL(`http://127.0.0.1:${localPort}/#quick`);
+  quickWin.once('ready-to-show', () => { quickWin.show(); quickWin.focus(); });
+  quickWin.on('blur', () => { if (quickWin && !quickWin.isDestroyed()) quickWin.hide(); });
+}
+
+const svgCacheDir = () => path.join(app.getPath('userData'), 'cache', 'svg');
+
+const ctx = {
+  log,
+  onBroadcast: (fn) => listeners.push(fn),
+  settings: () => store.settings,
+  bundleJson: async (mode) => {
+    mode = mode === 'pve' ? 'pve' : (mode === 'regular' ? 'regular' : store.mode());
+    await ensureBundle(mode);
+    return data.bundleJson[mode];
+  },
+  bundleGz: async (mode) => {
+    mode = mode === 'pve' ? 'pve' : (mode === 'regular' ? 'regular' : store.mode());
+    await ensureBundle(mode);
+    return data.gz(mode);
+  },
+  version: app.getVersion(),
+  phoneClients: (d) => { phones = Math.max(0, phones + d); broadcast('phones', { count: phones }); },
+  state: ({ remote }) => {
+    const settings = { ...store.settings };
+    if (remote) delete settings.phoneToken;
+    return {
+      settings, progress: store.current(), raid: raidState(), status: gameStatus, update: updater ? updater.state() : null, phones,
+      logs: logLines.slice(-60), remote, version: app.getVersion(),
+    };
+  },
+  patchProgress: (body) => {
+    const p = store.current();
+    const bundle = data.bundles[store.mode()];
+    for (const op of body.ops || []) {
+      const { section, key, value } = op;
+      if (!['tasks', 'objectives', 'hideout', 'have', 'kappa', 'markers'].includes(section)) continue;
+      if (value === null || value === undefined || value === false || value === 0) delete p[section][key];
+      else p[section][key] = value;
+      if (section === 'tasks' && (value === 'active' || value === 'done') && op.cascade !== false) {
+        markPrereqsDone(p, bundle, key);
+      }
+    }
+    if (body.reset) {
+      const { emptyProgress } = require('./store');
+      store.progress[store.mode()] = emptyProgress();
+    }
+    store.save();
+    broadcast('progress', { progress: store.current() });
+    return { ok: true, progress: store.current() };
+  },
+  patchSettings: async (body) => {
+    const before = { ...store.settings };
+    const allowed = ['gameMode', 'autoGameMode', 'playerLevel', 'faction', 'logsPath', 'screenshotsPath', 'deleteScreenshots',
+      'phoneAccess', 'hotkeySearch', 'hotkeyShow', 'theme', 'mapStyle', 'autoFloor', 'showTrail', 'lastMapId', 'closeToTray', 'autoStart', 'startMinimized', 'autoUpdate', 'onboarded', 'posSound'];
+    for (const k of allowed) if (k in body) store.settings[k] = body[k];
+    store.save();
+    if (before.gameMode !== store.settings.gameMode) {
+      await ensureBundle(store.mode()).catch(() => {});
+      broadcast('mode', { mode: store.mode() });
+    }
+    if (before.autoStart !== store.settings.autoStart || before.startMinimized !== store.settings.startMinimized) applyAutoStart();
+    if (before.hotkeySearch !== store.settings.hotkeySearch || before.hotkeyShow !== store.settings.hotkeyShow) registerHotkeys();
+    if (before.phoneAccess !== store.settings.phoneAccess) {
+      if (store.settings.phoneAccess) await startPhoneServer(); else stopPhoneServer();
+    }
+    if (before.logsPath !== store.settings.logsPath || before.screenshotsPath !== store.settings.screenshotsPath) watcher.resolvePaths();
+    broadcast('settings', { settings: { ...store.settings, phoneToken: undefined } });
+    return { ok: true, settings: store.settings };
+  },
+  refresh: async () => {
+    const mode = store.mode();
+    loading[mode] = data.load(mode, { force: true }).then((r) => r.bundle);
+    await loading[mode];
+    broadcast('mode', { mode, refreshed: true });
+  },
+  priceHistory: (id) => data.priceHistory(store.mode(), id),
+  svg: async (url) => {
+    const u = new URL(url);
+    if (!['assets.tarkov.dev', 'raw.githubusercontent.com'].includes(u.hostname) || !u.pathname.endsWith('.svg')) {
+      throw new Error('запрещённый адрес');
+    }
+    fs.mkdirSync(svgCacheDir(), { recursive: true });
+    const file = path.join(svgCacheDir(), u.pathname.replace(/[^\w.-]/g, '_'));
+    try {
+      const st = fs.statSync(file);
+      if (Date.now() - st.mtimeMs < 7 * 24 * 3600e3) return fs.readFileSync(file);
+    } catch { /* нет в кэше */ }
+    // основной адрес и запасной (зеркало схем на GitHub)
+    const mirror = u.hostname === 'assets.tarkov.dev'
+      ? 'https://raw.githubusercontent.com/the-hideout/tarkov-dev-svg-maps/refs/heads/main/' + path.basename(u.pathname) : null;
+    for (const src of [url, mirror].filter(Boolean)) {
+      try {
+        const res = await fetch(src);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = Buffer.from(await res.arrayBuffer());
+        fs.writeFileSync(file, buf);
+        return buf;
+      } catch (err) {
+        log(`Схема карты не скачалась с ${new URL(src).hostname}: ${err.message}`);
+      }
+    }
+    if (fs.existsSync(file)) return fs.readFileSync(file);
+    throw new Error('не удалось скачать схему карты');
+  },
+  manualPosition: (body) => {
+    if (body.mapId !== undefined) {
+      store.settings.lastMapId = body.mapId;
+      if (raid.phase === 'menu' || !raid.mapId) raid.mapId = body.mapId;
+      store.save();
+      broadcast('raid', raidState());
+    }
+    if (body.clear) { positions = []; broadcast('raid', raidState()); }
+    return { ok: true };
+  },
+  phoneInfo: async () => {
+    const QRCode = require('qrcode');
+    const ips = lanAddresses();
+    const urls = ips.map((ip) => `http://${ip}:${store.settings.phonePort}/?t=${store.settings.phoneToken}`);
+    const qr = urls[0] ? await QRCode.toDataURL(urls[0], { margin: 1, width: 260 }) : null;
+    return { enabled: !!phoneServer, urls, qr };
+  },
+  action: async (body) => {
+    if (body.type === 'openExternal' && /^https:\/\//.test(body.url)) { shell.openExternal(body.url); return { ok: true }; }
+    if (body.type === 'pickFolder') {
+      const r = await dialog.showOpenDialog(mainWin, { properties: ['openDirectory'] });
+      return { path: r.canceled ? null : r.filePaths[0] };
+    }
+    if (body.type === 'checkUpdate') { await updater.check(); return { ok: true, update: updater.state() }; }
+    if (body.type === 'installUpdate') return { ok: updater.install() };
+    if (body.type === 'closeQuick') { if (quickWin) quickWin.hide(); return { ok: true }; }
+    if (body.type === 'resetToken') {
+      store.settings.phoneToken = require('crypto').randomBytes(9).toString('base64url');
+      store.save();
+      return { ok: true };
+    }
+    return { ok: false };
+  },
+};
+
+async function boot() {
+  Menu.setApplicationMenu(null);
+  const userData = app.getPath('userData');
+  store = new Store(userData);
+  data = new DataManager(path.join(userData, 'cache'), log);
+  watcher = new GameWatcher({ getSettings: () => store.settings, documentsPath: app.getPath('documents'), log });
+  watcher.on('status', (s) => { gameStatus = s; broadcast('status', s); });
+  watcher.on('event', onGameEvent);
+  watcher.on('position', onPosition);
+
+  localServer = await listen(createHandler(ctx, { requireToken: false }), '127.0.0.1', 0);
+  localPort = localServer.address().port;
+
+  mainWin = new BrowserWindow({
+    width: 1400, height: 880, minWidth: 900, minHeight: 600, backgroundColor: '#14160f',
+    title: 'Raid Buddy', icon: path.join(__dirname, 'renderer', 'icon.png'),
+    show: false,
+    webPreferences: { contextIsolation: true, spellcheck: false, backgroundThrottling: false },
+  });
+  mainWin.loadURL(`http://127.0.0.1:${localPort}/`);
+  mainWin.once('ready-to-show', () => {
+    if (!(process.argv.includes('--hidden') && store.settings.startMinimized)) mainWin.show();
+  });
+  mainWin.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  mainWin.on('close', (e) => {
+    if (!quitting && store.settings.closeToTray && tray) {
+      e.preventDefault();
+      mainWin.hide();
+      if (!store.settings.trayHintShown) {
+        store.settings.trayHintShown = true; store.save();
+        tray.displayBalloon && tray.displayBalloon({ title: 'Raid Buddy работает в трее', content: 'Окно свёрнуто. Открыть: значок у часов или ' + store.settings.hotkeyShow.replace('CommandOrControl', 'Ctrl') });
+      }
+    }
+  });
+  mainWin.on('closed', () => { mainWin = null; quitting = true; app.quit(); });
+
+  createTray();
+  applyAutoStart();
+
+  updater = createUpdater({
+    log, broadcast, enabled: () => store.settings.autoUpdate !== false,
+    beforeInstall: () => { quitting = true; store.flush(); },
+  });
+  updater.start();
+
+  registerHotkeys();
+  if (store.settings.phoneAccess) startPhoneServer();
+
+  // цены на барахолке меняются — тихо обновляем данные раз в 30 минут
+  setInterval(async () => {
+    const mode = store.mode();
+    try {
+      await data.load(mode);
+      loading[mode] = Promise.resolve(data.bundles[mode]);
+      broadcast('data', { mode });
+    } catch (err) { log(`Не удалось обновить цены: ${err.message}`); }
+  }, 30 * 60e3);
+
+  ensureBundle(store.mode()).then(async () => {
+    await watcher.start();
+    // восстановить статусы квестов по старым логам
+    const cursor = ['regular', 'pve'].map((m) => store.progress[m].logCursor || '').sort()[0];
+    const events = watcher.replayHistory(cursor);
+    let mode = store.mode();
+    let applied = 0;
+    for (const ev of events) {
+      if (ev.type === 'mode') { mode = ev.mode; continue; }
+      if (!data.bundles[mode]) await ensureBundle(mode).catch(() => {});
+      if (ev.time > (store.progress[mode].logCursor || '')) { applyTaskEvent(mode, ev); applied++; }
+    }
+    if (applied) {
+      log(`Из логов игры восстановлено событий по квестам: ${applied}`);
+      store.save();
+      broadcast('progress', { progress: store.current() });
+    }
+  }).catch(() => watcher.start());
+}
+
+function showMain() { if (mainWin) { mainWin.show(); if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); } }
+
+function createTray() {
+  try {
+    const img = nativeImage.createFromPath(path.join(__dirname, 'renderer', 'icon.png')).resize({ width: 16, height: 16 });
+    tray = new Tray(img);
+    tray.setToolTip('Raid Buddy');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Открыть Raid Buddy', click: showMain },
+      { label: 'Быстрый поиск предмета', click: toggleQuick },
+      { type: 'separator' },
+      { label: 'Выход', click: () => { quitting = true; app.quit(); } },
+    ]));
+    tray.on('click', showMain);
+  } catch (err) { log(`Не удалось создать значок в трее: ${err.message}`); tray = null; }
+}
+
+function applyAutoStart() {
+  if (!app.isPackaged) return;
+  try {
+    app.setLoginItemSettings({ openAtLogin: !!store.settings.autoStart, args: ['--hidden'] });
+  } catch (err) { log(`Автозапуск: ${err.message}`); }
+}
+
+app.on('second-instance', showMain);
+app.on('before-quit', () => { quitting = true; });
+app.whenReady().then(boot);
+app.on('will-quit', () => { globalShortcut.unregisterAll(); if (store) store.flush(); });
+app.on('window-all-closed', () => app.quit());

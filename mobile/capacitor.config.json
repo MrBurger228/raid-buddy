@@ -1,0 +1,21 @@
+{
+  "appId": "com.mrburger228.raidbuddy",
+  "appName": "Raid Buddy",
+  "webDir": "www",
+  "appendUserAgent": "RaidBuddyApp",
+  "backgroundColor": "#0d0e0b",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true,
+    "allowNavigation": [
+      "192.168.*.*",
+      "10.*.*.*",
+      "172.*.*.*",
+      "100.*.*.*",
+      "*.local"
+    ]
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

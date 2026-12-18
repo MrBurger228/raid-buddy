@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Raid Buddy</title>
+<style>
+  :root { --bg: #0d0e0b; --panel: #171914; --panel2: #1e211a; --line: #2b2f25; --text: #ecead8; --muted: #9a9a86; --accent: #c9d36b; --ink: #15170c; --bad: #e0675c; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; padding: calc(18px + env(safe-area-inset-top)) 18px calc(18px + env(safe-area-inset-bottom)); }
+  .i { width: 20px; height: 20px; flex: none; }
+  .logo { display: flex; align-items: center; gap: 12px; margin: 10px 0 22px; }
+  .logo img { width: 48px; height: 48px; }
+  .logo b { display: block; font-size: 21px; letter-spacing: 2px; }
+  .logo small { color: var(--muted); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  h2 { margin: 0 0 6px; font-size: 18px; }
+  p { margin: 0 0 10px; color: var(--muted); }
+  button { font: inherit; display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 14px; border-radius: 11px;
+    border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-weight: 600; margin-top: 8px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--ink); }
+  button:active { transform: scale(.98); }
+  input { font: inherit; width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  ol { margin: 0; padding-left: 20px; color: var(--muted); } li { margin: 6px 0; } li b { color: var(--text); }
+  .status { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-radius: 11px; background: var(--panel2); margin-bottom: 14px; }
+  .status.bad { color: var(--bad); }
+  .status .i { color: var(--accent); } .status.bad .i { color: var(--bad); }
+  .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: r .8s linear infinite; flex: none; }
+  @keyframes r { to { transform: rotate(360deg); } }
+  #scan { position: fixed; inset: 0; background: #000; display: none; flex-direction: column; z-index: 10; }
+  #scan video { flex: 1; width: 100%; object-fit: cover; }
+  #scan .frame { position: absolute; left: 50%; top: 45%; width: 66vmin; height: 66vmin; transform: translate(-50%, -50%); border: 3px solid var(--accent); border-radius: 18px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); }
+  #scan .bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); text-align: center; color: #fff; }
+  #upd { display: none; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+  <div class="logo"><img src="icon.png" alt=""><div><b>RAID BUDDY</b><small>карта Таркова на телефоне</small></div></div>
+
+  <div id="status" class="status hidden"></div>
+
+  <div class="card" id="upd"></div>
+
+  <div class="card" id="connect">
+    <h2>Подключитесь к компьютеру</h2>
+    <ol>
+      <li>Запустите <b>Raid Buddy</b> на компьютере.</li>
+      <li>Откройте <b>Настройки → Телефон</b> и включите доступ.</li>
+      <li>Телефон и компьютер — в <b>одной Wi-Fi сети</b>.</li>
+      <li>Нажмите кнопку ниже и наведите камеру на QR-код.</li>
+    </ol>
+    <button class="primary" id="btnScan"><span data-ic="qr-code"></span>Сканировать QR-код</button>
+    <button id="btnManual"><span data-ic="keyboard"></span>Ввести адрес вручную</button>
+    <div id="manual" class="hidden" style="margin-top:12px">
+      <p>Адрес под QR-кодом на компьютере, например <code>192.168.1.5:7788/?t=…</code></p>
+      <input id="addr" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="192.168.1.5:7788/?t=ключ">
+      <button class="primary" id="btnGo">Подключиться</button>
+    </div>
+  </div>
+
+  <div class="card hidden" id="saved">
+    <h2>Последний компьютер</h2>
+    <p id="savedAddr"></p>
+    <button class="primary" id="btnRetry"><span data-ic="refresh-cw"></span>Подключиться снова</button>
+  </div>
+
+  <p class="muted" style="text-align:center;margin-top:auto">Экран не будет гаснуть, пока приложение открыто. Версия <span id="ver"></span></p>
+
+  <div id="scan">
+    <video id="video" playsinline muted></video>
+    <div class="frame"></div>
+    <div class="bar"><div>Наведите камеру на QR-код в Raid Buddy на компьютере</div><button id="btnStop">Отмена</button></div>
+  </div>
+
+<script src="icons.js"></script>
+<script src="jsQR.js"></script>
+<script src="version.js"></script>
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+document.querySelectorAll('[data-ic]').forEach((el) => { el.outerHTML = ic(el.dataset.ic); });
+$('#ver').textContent = window.APP_VERSION || '';
+const KEY = 'rb_pc';
+
+// Ссылка из QR: http://IP:порт/?t=ключ. Разбираем и проверяем, что это Raid Buddy.
+function parse(text) {
+  let s = String(text || '').trim();
+  if (!s) return null;
+  if (!/^https?:\/\//i.test(s)) s = 'http://' + s;
+  try {
+    const u = new URL(s);
+    if (!u.port && !/:\d+/.test(s)) u.port = '7788';
+    return { origin: u.origin, token: u.searchParams.get('t') || '' };
+  } catch { return null; }
+}
+function status(text, kind) {
+  const el = $('#status');
+  el.className = 'status' + (kind === 'bad' ? ' bad' : '');
+  el.innerHTML = (kind === 'wait' ? '<span class="spin"></span>' : ic(kind === 'bad' ? 'circle-alert' : 'circle-check')) + '<span>' + text + '</span>';
+}
+async function ping(pc) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 4000);
+  try {
+    const r = await fetch(pc.origin + '/api/ping?t=' + encodeURIComponent(pc.token), { signal: ctl.signal, cache: 'no-store' });
+    const j = await r.json();
+    if (j.app !== 'raid-buddy') return 'notrb';
+    return j.tokenOk ? 'ok' : 'token';
+  } catch { return 'down'; } finally { clearTimeout(timer); }
+}
+async function connect(pc) {
+  if (!pc) { status('Не похоже на адрес Raid Buddy. Отсканируйте QR-код ещё раз.', 'bad'); return; }
+  status('Подключаюсь к ' + pc.origin.replace('http://', '') + '…', 'wait');
+  const r = await ping(pc);
+  if (r === 'ok') {
+    localStorage.setItem(KEY, JSON.stringify(pc));
+    location.href = pc.origin + '/?t=' + encodeURIComponent(pc.token) + '#map';
+    return;
+  }
+  status({
+    down: 'Компьютер не отвечает. Проверьте, что Raid Buddy запущен, доступ с телефона включён и оба устройства в одной Wi-Fi сети. Windows может блокировать доступ: разрешите Raid Buddy в брандмауэре для частных сетей.',
+    token: 'Ключ устарел — на компьютере его сменили. Отсканируйте QR-код заново.',
+    notrb: 'По этому адресу отвечает не Raid Buddy.',
+  }[r], 'bad');
+  showSaved();
+}
+function showSaved() {
+  let pc = null;
+  try { pc = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { /* пусто */ }
+  $('#saved').classList.toggle('hidden', !pc);
+  if (pc) $('#savedAddr').textContent = pc.origin.replace('http://', '');
+  return pc;
+}
+
+// ---- сканер QR ----
+let stream = null, raf = 0;
+async function startScan() {
+  if (!window.jsQR) { status('Сканер недоступен — введите адрес вручную.', 'bad'); return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
+  } catch (e) {
+    status('Нет доступа к камере. Разрешите камеру для Raid Buddy в настройках Android или введите адрес вручную.', 'bad');
+    return;
+  }
+  const video = $('#video');
+  video.srcObject = stream; await video.play();
+  $('#scan').style.display = 'flex';
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const tick = () => {
+    if (!stream) return;
+    if (video.readyState >= 2) {
+      const w = 640, h = Math.round(640 * video.videoHeight / video.videoWidth) || 480;
+      canvas.width = w; canvas.height = h;
+      ctx.drawImage(video, 0, 0, w, h);
+      const code = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
+      if (code && code.data) {
+        stopScan();
+        if (navigator.vibrate) navigator.vibrate(40);
+        connect(parse(code.data));
+        return;
+      }
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  tick();
+}
+function stopScan() {
+  cancelAnimationFrame(raf);
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null;
+  $('#scan').style.display = 'none';
+}
+$('#btnScan').onclick = startScan;
+$('#btnStop').onclick = stopScan;
+$('#btnManual').onclick = () => { $('#manual').classList.toggle('hidden'); $('#addr').focus(); };
+$('#btnGo').onclick = () => connect(parse($('#addr').value));
+$('#addr').onkeydown = (e) => { if (e.key === 'Enter') $('#btnGo').click(); };
+$('#btnRetry').onclick = () => connect(showSaved());
+
+// ---- новая версия приложения ----
+function newer(a, b) {
+  const pa = String(a).replace(/^v/, '').split('.').map(Number), pb = String(b).replace(/^v/, '').split('.').map(Number);
+  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
+  return false;
+}
+fetch('https://api.github.com/repos/MrBurger228/raid-buddy/releases/latest').then((r) => r.json()).then((rel) => {
+  if (!rel || !rel.tag_name || !newer(rel.tag_name, window.APP_VERSION || '0')) return;
+  const apk = (rel.assets || []).find((a) => /\.apk$/i.test(a.name));
+  const url = apk ? apk.browser_download_url : rel.html_url;
+  const box = $('#upd');
+  box.style.display = 'block';
+  box.innerHTML = `<h2>Есть новая версия ${rel.tag_name}</h2><p>Скачайте и установите её поверх этой — настройки сохранятся.</p><a href="${url}" style="text-decoration:none"><button class="primary">${ic('download')}Скачать обновление</button></a>`;
+}).catch(() => { /* нет интернета — не страшно */ });
+
+// ---- старт ----
+const params = new URLSearchParams(location.search);
+const saved = showSaved();
+if (saved && !params.has('change')) connect(saved);
+</script>
+</body>
+</html>
