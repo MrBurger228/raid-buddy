@@ -1,7 +1,7 @@
 {
   "name": "raid-buddy",
   "productName": "Raid Buddy",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Бесплатный помощник для Escape from Tarkov: карта с позицией, квесты, цены, хайдаут, Каппа",
   "main": "src/main.js",
   "author": "MrBurger228",
