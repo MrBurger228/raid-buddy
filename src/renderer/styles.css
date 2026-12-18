@@ -645,3 +645,35 @@ kbd { font-family: var(--font); font-weight: 650; background: rgba(255,255,255,.
 .layer-toggle .cnt { order: 8; }
 .svg-map { filter: saturate(.72) brightness(.95); }
 @media (max-width: 1500px) { .gs input { width: 210px; } #topbar { gap: 6px; } }
+
+/* ---------- 1.4.1: телефон — нижнее меню на всю ширину, компактная шапка ----------
+   (стоит в самом конце, чтобы перебить настольные правила «Дизайн 2.0») */
+.mapPill .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+@media (max-width: 760px) {
+  #app { height: 100dvh; }
+  #nav { width: 100%; max-width: 100vw; flex: 0 0 auto; flex-direction: row; overflow-x: auto; overflow-y: hidden; gap: 2px;
+    border-right: 0; border-top: 1px solid var(--line); scroll-behavior: smooth; scrollbar-width: none; overscroll-behavior-x: contain;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 22px), transparent 100%);
+            mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 22px), transparent 100%); }
+  #nav::-webkit-scrollbar { display: none; }
+  #nav a { flex: 0 0 auto; flex-direction: column; gap: 3px; min-width: 66px; padding: 6px 4px; text-align: center; }
+  #nav a span { white-space: nowrap; }
+  #nav a.active .i { box-shadow: 0 4px 16px var(--accent-glow); }
+
+  #main { min-width: 0; }
+  #topbar { gap: 8px; padding: 8px 10px; flex-wrap: wrap; }
+  #topbar .gs { order: 0; flex: 1 1 0; min-width: 0; }
+  #topbar .gs input, .gs input { width: 100%; min-width: 0; }
+  #topbar #modeSel { order: 1; flex: 0 0 auto; width: auto; }
+  #topbar .pcLink { order: 2; padding: 0; width: 38px; height: 38px; justify-content: center; flex: 0 0 auto; }
+  #topbar .pcLink .lbl { display: none; }
+  #topbar .pcBtn { order: 3; flex: 0 0 auto; width: 38px; height: 38px; }
+  #topbar .mapPill { order: 5; flex: 1 1 0; min-width: 0; max-width: 100%; }
+  #topbar #raidTimer { font-variant-numeric: tabular-nums; }
+  #topbar .pill:not(.mapPill):not(.pcLink), #topbar button.small { order: 6; }
+  #topbar .spacer { display: none; }
+  #topbar::after { content: ""; order: 4; flex-basis: 100%; height: 0; } /* перенос: поиск и кнопки сверху, карта строкой ниже */
+  .gs-res { width: calc(100vw - 20px); }
+  .zoombox, .mapside.hidden ~ .zoombox { right: 10px; top: auto; bottom: 16px; }
+  .maptools { max-width: calc(100% - 20px); }
+}

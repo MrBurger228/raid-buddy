@@ -666,6 +666,11 @@ function renderNav() {
   $('#nav').innerHTML = `<div class="logo"><img src="/static/icon.png" alt=""><div><b>RAID BUDDY</b><small>помощник для Таркова</small></div></div>` +
     NAV.map(([k, ico, name, sect]) => `${sect !== undefined ? (sect ? `<div class="sect">${sect}</div>` : '<div class="sect"></div>') : ''}<a href="#${k}" class="${view === k ? 'active' : ''}">${ic(ico)}<span>${name}</span>${k === 'quests' && act ? `<span class="badge">${act}</span>` : ''}</a>`).join('') +
     `<div class="nav-foot">${S.version ? 'v' + esc(S.version) + ' · ' : ''}данные tarkov.dev</div>`;
+  const nav = $('#nav'), a = nav.querySelector('a.active');
+  if (a && nav.scrollWidth > nav.clientWidth + 4) { // телефон: меню прокручивается вбок
+    const target = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
+    nav.scrollLeft = Math.max(0, Math.min(target, nav.scrollWidth - nav.clientWidth));
+  }
 }
 
 function raidTimer() {
@@ -700,13 +705,13 @@ function renderTop() {
       <option value="pve" ${S.settings.gameMode === 'pve' ? 'selected' : ''}>PvE</option>
     </select>
     <label class="pill hide-m" title="Ваш уровень в игре — от него зависит, какие квесты доступны">Уровень <input id="lvlInput" type="number" min="1" max="79" value="${S.settings.playerLevel}" style="width:58px;padding:2px 6px"></label>
-    <span class="pill accent">${ic(S.raid.phase === 'raid' ? 'crosshair' : 'map', 'sm')} ${phase ? phase + ': ' : ''}${esc(mapTxt)}</span>
+    <span class="pill accent mapPill">${ic(S.raid.phase === 'raid' ? 'crosshair' : 'map', 'sm')} <span class="ell">${phase ? phase + ': ' : ''}${esc(mapTxt)}</span></span>
     ${raidTimer()}
     <span class="pill hide-m" title="Время в Таркове: левое и правое — те же два варианта, что при выборе времени рейда">${ic('clock', 'sm')} <b class="tt1">${tarkovTime(false)}</b><span class="muted">·</span><b class="tt2">${tarkovTime(true)}</b></span>
     <span class="spacer"></span>
     <span class="pill hide-m" title="${esc(st.logsPath || 'Логи игры не найдены')}"><span class="dot ${st.logsFound ? 'good' : 'bad'}"></span>Логи</span>
     <span class="pill hide-m" title="${esc(st.screenshotsPath || '')}"><span class="dot ${st.shotsFound ? 'good' : 'warn'}"></span>Скриншоты</span>
-    ${S.remote ? `<span class="pill live">${ic('wifi', 'sm')} связь с ПК</span>${IN_APP ? `<button class="icon-btn" data-act="appChangePc" title="Подключиться к другому компьютеру">${ic('monitor')}</button>` : ''}` : `${S.phones ? `<span class="pill live hide-m" title="Телефон открыт и получает вашу позицию">${ic('smartphone', 'sm')} телефон на связи</span>` : ''}<a class="icon-btn" href="#guide" title="Гид новичка">${ic('circle-help')}</a>`}
+    ${S.remote ? `<span class="pill live pcLink" title="Связь с ПК есть">${ic('wifi', 'sm')} <span class="lbl">связь с ПК</span></span>${IN_APP ? `<button class="icon-btn pcBtn" data-act="appChangePc" title="Подключиться к другому компьютеру">${ic('monitor')}</button>` : ''}` : `${S.phones ? `<span class="pill live hide-m" title="Телефон открыт и получает вашу позицию">${ic('smartphone', 'sm')} телефон на связи</span>` : ''}<a class="icon-btn" href="#guide" title="Гид новичка">${ic('circle-help')}</a>`}
     ${updateBanner()}`;
   $('#modeSel').onchange = (e) => setSettings({ gameMode: e.target.value, autoGameMode: false }).then(() => toast('Режим переключён. Автоопределение по логам выключено, включить можно в настройках.'));
   $('#lvlInput').onchange = (e) => setSettings({ playerLevel: Math.max(1, Math.min(79, Number(e.target.value) || 1)) }).then(() => { buildNeed(); render(); });
