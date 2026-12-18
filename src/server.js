@@ -7,7 +7,7 @@ const zlib = require('zlib');
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8', '.ico': 'image/x-icon',
-  '.webp': 'image/webp', '.map': 'application/json',
+  '.webp': 'image/webp', '.map': 'application/json', '.woff2': 'font/woff2',
 };
 
 const RENDERER_DIR = path.join(__dirname, 'renderer');
