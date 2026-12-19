@@ -14,7 +14,7 @@ const item = (id, name, short, extra = {}) => ({ id, name, shortName: short, cat
 const AK = '5644bd2b4bdc2d3b4c8b4572', AK_PRESET = '5841474424597759ba49be91';
 const MOD = { gas: '59c6633186f7740cf0493bb9', hg: '5648b0744bdc2d363b8b4578', muz: '5649aa744bdc2ded0b8b457e', muz2: '5ac72e945acfc43f3b691116',
   grip: '5649ad3f4bdc2df8348b4585', cover: '5649af094bdc2df8348b4586', rear: '5649b0544bdc2d1b2b8b458a', stock: '5649b1c04bdc2d16268b457c',
-  stock2: '5cbdb1b0ae9215000d50e105', mag: '564ca99c4bdc2d16268b4589', mag2: '55d480c04bdc2d1d4e8b456a', fore: '5c87ca002e221600114cb150', scope: '544a3a774bdc2d3a388b4567' };
+  stock2: '5cbdb1b0ae9215000d50e105', mag: '564ca99c4bdc2d16268b4589', mag2: '55d480c04bdc2d1d4e8b456a', mag10: '5bed61680db834001d2c45ab', fore: '5c87ca002e221600114cb150', scope: '544a3a774bdc2d3a388b4567' };
 const slot = (id, name, items, required = false) => ({ id, nameId: name.toLowerCase(), required, filters: { allowedItems: items, allowedCategories: [], excludedItems: [], excludedCategories: [] }, name });
 function mod(id, name, short, props, extra = {}) {
   return item(id, name, short, { types: ['mods'], properties: { propertiesType: 'ItemPropertiesWeaponMod', ergonomics: 0, recoilModifier: 0, accuracyModifier: 0, slots: [], ...props }, avg24hPrice: 5000, ...extra });
@@ -25,7 +25,7 @@ function builderItems() {
       ergonomics: 31, recoilVertical: 96, recoilHorizontal: 244, fireRate: 650, fireModes: ['single', 'fullauto'], presets: [AK_PRESET], defaultPreset: AK_PRESET,
       slots: [slot('s_gas', 'MOD_GAS_BLOCK', [MOD.gas], true), slot('s_muz', 'MOD_MUZZLE', [MOD.muz, MOD.muz2]), slot('s_grip', 'MOD_PISTOL_GRIP', [MOD.grip], true),
         slot('s_cover', 'MOD_RECIEVER', [MOD.cover]), slot('s_rear', 'MOD_SIGHT_REAR', [MOD.rear]), slot('s_stock', 'MOD_STOCK', [MOD.stock, MOD.stock2]),
-        slot('s_mag', 'MOD_MAGAZINE', [MOD.mag, MOD.mag2]), slot('s_ghost', 'MOD_MOUNT_000', ['000000000000000000000000'])] } }),
+        slot('s_mag', 'MOD_MAGAZINE', [MOD.mag, MOD.mag2, MOD.mag10]), slot('s_ghost', 'MOD_MOUNT_000', ['000000000000000000000000'])] } }),
     [AK_PRESET]: item(AK_PRESET, 'АК-74Н Стандартный', 'АК-74Н Станд.', { types: ['preset'], properties: { propertiesType: 'ItemPropertiesPreset', baseItem: AK, default: true, ergonomics: 48, recoilVertical: 71, recoilHorizontal: 181 },
       containsItems: [AK, MOD.gas, MOD.hg, MOD.muz, MOD.grip, MOD.cover, MOD.rear, MOD.stock, MOD.mag].map((id) => ({ item: id, count: 1, attributes: {} })) }),
     [MOD.gas]: mod(MOD.gas, 'Газовая камора АК-74', 'ГК', { slots: [slot('s_hg', 'MOD_HANDGUARD', [MOD.hg])] }),
@@ -40,6 +40,7 @@ function builderItems() {
     [MOD.stock2]: mod(MOD.stock2, 'Приклад Zenit PT Lock', 'PT Lock', { ergonomics: 4, recoilModifier: -0.3 }),
     [MOD.mag]: item(MOD.mag, 'Магазин 6L20 5.45x39 на 30 патронов', '6L20', { types: ['mods'], properties: { propertiesType: 'ItemPropertiesMagazine', ergonomics: 1, recoilModifier: 0, capacity: 30, slots: [] } }),
     [MOD.mag2]: item(MOD.mag2, 'Магазин 6L23 5.45x39 на 30 патронов', '6L23', { types: ['mods'], properties: { propertiesType: 'ItemPropertiesMagazine', ergonomics: -1.5, recoilModifier: 0, capacity: 30, slots: [] } }),
+    [MOD.mag10]: item(MOD.mag10, 'Магазин Сайга 545 на 10 патронов', 'Сайга 10', { types: ['mods'], properties: { propertiesType: 'ItemPropertiesMagazine', ergonomics: 2, recoilModifier: -0.01, capacity: 10, slots: [] } }),
     [MOD.scope]: item(MOD.scope, 'Прицел Leupold HAMR', 'HAMR', { types: ['mods'], properties: { propertiesType: 'ItemPropertiesScope', ergonomics: -3.5, recoilModifier: 0, zoomLevels: [[4]], slots: [] } }),
   };
 }

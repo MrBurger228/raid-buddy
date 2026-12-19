@@ -23,6 +23,7 @@ BU.mods = {}; BU.avail = true; T.autoBuild('rec');
 
 assert.strictEqual(BU.mods.s_stock, fx.MOD.stock2); assert.strictEqual(BU.mods.s_muz, fx.MOD.muz, 'Ласточка конфликтует с PT Lock'); assert(BU.mods.s_gas && BU.mods.s_grip);
 assert(!BU.mods['s_gas/s_hg/s_fore']);
+assert.notStrictEqual(BU.mods.s_mag, fx.MOD.mag10, 'на отдачу не должен вставать магазин на 10 патронов'); assert.strictEqual(T.stats().cap, 30);
 BU.avail = false; T.autoBuild('rec'); assert.strictEqual(BU.mods['s_gas/s_hg/s_fore'], fx.MOD.fore);
 const code = T.buildCode(); const back = T.readCode(code); assert.deepStrictEqual(JSON.parse(JSON.stringify(back.mods)), JSON.parse(JSON.stringify(BU.mods)));
 assert.strictEqual(T.readCode('RB1:%%%'), null);

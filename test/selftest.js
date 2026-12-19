@@ -40,7 +40,7 @@ assert.strictEqual(events[5].location, 'bigmap');
 
 const b = require('./fixture').bundle();
 assert(b.maps['56f40101d2720b2a4d8b45d6'].cfg, 'у Таможни должна быть схема');
-assert.strictEqual(Object.keys(b.items).length, 22);
+assert.strictEqual(Object.keys(b.items).length, 23);
 console.log('Все проверки пройдены');
 
 // Дочитывание логов по кусочкам (JSON-блок может прийти не целиком) и скриншоты
