@@ -131,7 +131,12 @@ function autoBuild(goal) {
   const go = (id, prefix, depth) => {
     // сначала слоты, где выигрыш больше: так конфликт (например, ДТК против приклада) решается в пользу важной детали
     const slots = (nodeOf(id).slots || []).map((sl) => {
-      const opts = sl.items.filter((c) => BD.mods[c] && avail(c) && !BD.mods[c].sight)
+      // магазин: не меньше патронов, чем в нынешнем (или 30), иначе «на отдачу» встаёт магазин на 10 патронов
+      const caps = sl.items.map((c) => (BD.mods[c] && avail(c) && BD.mods[c].cap) || 0);
+      const path0 = prefix ? prefix + '/' + sl.id : sl.id;
+      const curCap = (BD.mods[BU.mods[path0]] || {}).cap || 0;
+      const minCap = Math.max(...caps, 0) ? Math.min(curCap || 30, Math.max(...caps)) : 0;
+      const opts = sl.items.filter((c) => BD.mods[c] && avail(c) && !BD.mods[c].sight && (!BD.mods[c].cap || BD.mods[c].cap >= minCap))
         .map((c) => ({ c, v: val(BD.mods[c]) + best(c, new Set()) })).sort((a, b) => b.v - a.v);
       return { sl, opts, top: opts.length ? opts[0].v : 0 };
     }).sort((a, b) => b.top - a.top);
