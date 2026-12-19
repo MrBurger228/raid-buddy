@@ -247,7 +247,10 @@ function builderMain() {
       <div class="card bd-hero">
         <div class="row"><button class="small ghost" data-act="bdBack">${ic('chevron-right', 'sm flip')} Всё оружие</button><span class="spacer"></span>
           <button class="small" data-act="itemOpen" data-id="${BU.weapon}" title="Цена оружия">${ic('coins', 'sm')}</button></div>
-        <div class="bd-img"><img src="${esc(img)}" alt="" onerror="this.src='${esc(IMG(BU.weapon, 'base-image'))}'"></div>
+        <div class="bd-img" id="bdImg" data-act="bdZoom" data-id="${preset || BU.weapon}" title="Нажмите, чтобы рассмотреть в деталях">
+          <div class="bd-tilt"><img src="${esc(img)}" alt="" draggable="false" onerror="this.src='${esc(IMG(BU.weapon, 'base-image'))}'"><span class="bd-glare"></span></div>
+          <span class="bd-zoom-hint">${ic('search', 'sm')} рассмотреть</span>
+        </div>
         <h2>${esc(wit.n)}</h2>
         <div class="muted small">${esc(CAL_RU(w.cal))}${w.rate ? ` · ${w.rate} выстр/мин` : ''}${(w.modes || []).length ? ' · ' + w.modes.map((m) => FIRE_RU[m] || m).join(', ') : ''}</div>
         <div class="muted small" style="margin-top:4px">${preset ? `${ic('image', 'sm')} Картинка — заводская сборка «${esc(item(preset).s || item(preset).n)}»` : `${ic('image', 'sm')} Картинка — оружие без ваших деталей (детали показаны справа)`}</div>
@@ -287,7 +290,7 @@ function builderMain() {
             <div class="grow"><div class="small muted">${esc(sl.n)}${sl.req ? ' <span class="warn">· обязательно</span>' : ''}</div>
               <div class="bd-slot-name">${mid ? esc(chip.it.n) : '<span class="dim">пусто</span>'}</div>
               ${mid && chip.bits ? `<div class="small bd-bits">${chip.bits}</div>` : ''}</div>
-            ${mid ? `<span class="price small muted">${priceOf(mid) ? kRub(priceOf(mid).p) : '—'}</span><button class="icon-btn ghost" data-act="bdRemove" data-v="${esc(path)}" title="Снять">${ic('x')}</button>` : ''}
+            ${mid ? `<button class="icon-btn ghost" data-act="bdZoom" data-id="${mid}" title="Рассмотреть деталь">${ic('search', 'sm')}</button><span class="price small muted">${priceOf(mid) ? kRub(priceOf(mid).p) : '—'}</span><button class="icon-btn ghost" data-act="bdRemove" data-v="${esc(path)}" title="Снять">${ic('x')}</button>` : ''}
             ${ic(open ? 'chevron-down' : 'chevron-right', 'sm')}
           </div>
           ${open ? `<div class="bd-picker" id="bdPicker">${pickerHtml(sl, path)}</div>` : ''}
@@ -343,8 +346,72 @@ function afterBuilder() {
   const a = $('#bdAvail'); if (a) a.onchange = () => { BU.avail = a.checked; };
   const nm = $('#bdName'); if (nm) nm.oninput = () => { BU.name = nm.value; };
   bindPicker();
+  bindTilt($('#bdImg'));
   const op = document.querySelector('.bd-slot.open');
   if (op && afterBuilder.scroll) { afterBuilder.scroll = false; op.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+}
+
+// Объёмный вид: картинка наклоняется за курсором (или пальцем), с бликом и тенью.
+function bindTilt(box) {
+  if (!box) return;
+  const card = box.querySelector('.bd-tilt');
+  const move = (x, y) => {
+    const r = box.getBoundingClientRect();
+    const px = (x - r.left) / r.width - 0.5, py = (y - r.top) / r.height - 0.5;
+    card.style.transform = `rotateY(${px * 26}deg) rotateX(${-py * 18}deg) translateZ(18px)`;
+    card.style.setProperty('--gx', `${(px + 0.5) * 100}%`);
+    card.style.setProperty('--gy', `${(py + 0.5) * 100}%`);
+    box.classList.add('tilting');
+  };
+  const reset = () => { card.style.transform = ''; box.classList.remove('tilting'); };
+  box.onmousemove = (e) => move(e.clientX, e.clientY);
+  box.onmouseleave = reset;
+  box.ontouchmove = (e) => { const t = e.touches[0]; if (t) move(t.clientX, t.clientY); };
+  box.ontouchend = reset;
+}
+
+// Просмотр в большом разрешении (картинка 8x с tarkov.dev): колесо — масштаб, перетаскивание — сдвиг.
+function openZoom(id) {
+  const old = $('#bdLightbox'); if (old) old.remove();
+  const it = item(id);
+  const lb = document.createElement('div');
+  lb.id = 'bdLightbox'; lb.className = 'bd-lightbox';
+  lb.innerHTML = `<div class="bd-lb-top"><b>${esc(it.n || '')}</b><span class="muted small">колесо мыши или щипок — масштаб, перетаскивание — сдвиг</span><span class="spacer"></span><button class="icon-btn" id="bdLbClose" title="Закрыть (Esc)">${ic('x')}</button></div>
+    <div class="bd-lb-stage"><img id="bdLbImg" src="${esc(IMG(id, '8x'))}" alt="" draggable="false" onerror="this.onerror=null;this.src='${esc(IMG(id, '512'))}'"></div>`;
+  document.body.appendChild(lb);
+  const img = $('#bdLbImg'), stage = lb.querySelector('.bd-lb-stage');
+  let k = 1, x = 0, y = 0, drag = null, pinch = null;
+  const apply = () => { img.style.transform = `translate(${x}px, ${y}px) scale(${k})`; };
+  const zoomAt = (f, cx, cy) => {
+    const r = stage.getBoundingClientRect();
+    const ox = cx - r.left - r.width / 2 - x, oy = cy - r.top - r.height / 2 - y;
+    const nk = Math.max(1, Math.min(8, k * f));
+    x -= ox * (nk / k - 1); y -= oy * (nk / k - 1); k = nk;
+    if (k === 1) { x = 0; y = 0; }
+    apply();
+  };
+  stage.onwheel = (e) => { e.preventDefault(); zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX, e.clientY); };
+  stage.onmousedown = (e) => { drag = { sx: e.clientX - x, sy: e.clientY - y }; stage.classList.add('drag'); };
+  window.addEventListener('mousemove', (e) => { if (drag) { x = e.clientX - drag.sx; y = e.clientY - drag.sy; apply(); } });
+  window.addEventListener('mouseup', () => { drag = null; stage.classList.remove('drag'); });
+  stage.ondblclick = (e) => zoomAt(k > 1.5 ? 1 / k : 2.5, e.clientX, e.clientY);
+  stage.ontouchstart = (e) => {
+    if (e.touches.length === 2) pinch = { d: Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY) };
+    else drag = { sx: e.touches[0].clientX - x, sy: e.touches[0].clientY - y };
+  };
+  stage.ontouchmove = (e) => {
+    e.preventDefault();
+    if (pinch && e.touches.length === 2) {
+      const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      zoomAt(d / pinch.d, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2); pinch.d = d;
+    } else if (drag) { x = e.touches[0].clientX - drag.sx; y = e.touches[0].clientY - drag.sy; apply(); }
+  };
+  stage.ontouchend = () => { drag = null; pinch = null; };
+  const close = () => { lb.remove(); document.removeEventListener('keydown', esc1); };
+  const esc1 = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', esc1);
+  $('#bdLbClose').onclick = close;
+  lb.onclick = (e) => { if (e.target === lb) close(); };
 }
 
 function setWeapon(id, mods = null) {
@@ -358,6 +425,7 @@ function builderAct(act, el) {
   const { id, v } = el.dataset;
   const A = {
     bdRetry: () => render(),
+    bdZoom: () => openZoom(id),
     bdCat: () => { BU.cat = v; render(); },
     bdWeapon: () => { setWeapon(id); render(); $('#view').scrollTop = 0; },
     bdBack: () => { BU.weapon = null; render(); },
