@@ -5,10 +5,44 @@ const { buildBundle } = require('../src/data');
 
 const CUSTOMS = '56f40101d2720b2a4d8b45d6';
 const PRAPOR = '54cb50c76803fa8b248b4571', THERAPIST = '54cb57776803fa99248b456e', SKIER = '58330581ace78e27b8b10cee';
-const CAT = { jewelry: 'c_jew', electronics: 'c_el', 'mechanical-key': 'c_key', ammo: 'c_ammo', 'barter-item': 'c_bar' };
+const CAT = { 'assault-rifle': 'c_ar', weapon: 'c_weapon', jewelry: 'c_jew', electronics: 'c_el', 'mechanical-key': 'c_key', ammo: 'c_ammo', 'barter-item': 'c_bar' };
 const item = (id, name, short, extra = {}) => ({ id, name, shortName: short, categories: [CAT[extra.cat || 'barter-item'], 'c_bar'], normalizedName: short.toLowerCase(), width: 1, height: 1, types: ['barter'],
   iconLink: '', basePrice: 10000, avg24hPrice: 20000, lastLowPrice: 18000, changeLast48hPercent: 2.5, minLevelForFlea: 20,
   sellToTrader: [{ trader: THERAPIST, priceRUB: 9000 }], buyFromTrader: [], properties: null, ...extra });
+
+// Небольшое оружие для сборщика (id и цифры — как в реальном API): AK-74N, его детали и заводская сборка.
+const AK = '5644bd2b4bdc2d3b4c8b4572', AK_PRESET = '5841474424597759ba49be91';
+const MOD = { gas: '59c6633186f7740cf0493bb9', hg: '5648b0744bdc2d363b8b4578', muz: '5649aa744bdc2ded0b8b457e', muz2: '5ac72e945acfc43f3b691116',
+  grip: '5649ad3f4bdc2df8348b4585', cover: '5649af094bdc2df8348b4586', rear: '5649b0544bdc2d1b2b8b458a', stock: '5649b1c04bdc2d16268b457c',
+  stock2: '5cbdb1b0ae9215000d50e105', mag: '564ca99c4bdc2d16268b4589', mag2: '55d480c04bdc2d1d4e8b456a', fore: '5c87ca002e221600114cb150', scope: '544a3a774bdc2d3a388b4567' };
+const slot = (id, name, items, required = false) => ({ id, nameId: name.toLowerCase(), required, filters: { allowedItems: items, allowedCategories: [], excludedItems: [], excludedCategories: [] }, name });
+function mod(id, name, short, props, extra = {}) {
+  return item(id, name, short, { types: ['mods'], properties: { propertiesType: 'ItemPropertiesWeaponMod', ergonomics: 0, recoilModifier: 0, accuracyModifier: 0, slots: [], ...props }, avg24hPrice: 5000, ...extra });
+}
+function builderItems() {
+  return {
+    [AK]: item(AK, 'Автомат Калашникова АК-74Н 5.45x39', 'АК-74Н', { types: ['gun'], weight: 2.092, categories: ['c_ar', 'c_weapon'], properties: { propertiesType: 'ItemPropertiesWeapon', caliber: 'Caliber545x39',
+      ergonomics: 31, recoilVertical: 96, recoilHorizontal: 244, fireRate: 650, fireModes: ['single', 'fullauto'], presets: [AK_PRESET], defaultPreset: AK_PRESET,
+      slots: [slot('s_gas', 'MOD_GAS_BLOCK', [MOD.gas], true), slot('s_muz', 'MOD_MUZZLE', [MOD.muz, MOD.muz2]), slot('s_grip', 'MOD_PISTOL_GRIP', [MOD.grip], true),
+        slot('s_cover', 'MOD_RECIEVER', [MOD.cover]), slot('s_rear', 'MOD_SIGHT_REAR', [MOD.rear]), slot('s_stock', 'MOD_STOCK', [MOD.stock, MOD.stock2]),
+        slot('s_mag', 'MOD_MAGAZINE', [MOD.mag, MOD.mag2]), slot('s_ghost', 'MOD_MOUNT_000', ['000000000000000000000000'])] } }),
+    [AK_PRESET]: item(AK_PRESET, 'АК-74Н Стандартный', 'АК-74Н Станд.', { types: ['preset'], properties: { propertiesType: 'ItemPropertiesPreset', baseItem: AK, default: true, ergonomics: 48, recoilVertical: 71, recoilHorizontal: 181 },
+      containsItems: [AK, MOD.gas, MOD.hg, MOD.muz, MOD.grip, MOD.cover, MOD.rear, MOD.stock, MOD.mag].map((id) => ({ item: id, count: 1, attributes: {} })) }),
+    [MOD.gas]: mod(MOD.gas, 'Газовая камора АК-74', 'ГК', { slots: [slot('s_hg', 'MOD_HANDGUARD', [MOD.hg])] }),
+    [MOD.hg]: mod(MOD.hg, 'Цевьё АК-74 деревянное', 'Цевьё', { ergonomics: 6, slots: [slot('s_fore', 'MOD_FOREGRIP', [MOD.fore])] }),
+    [MOD.fore]: mod(MOD.fore, 'Рукоятка передняя', 'Рукоятка', { ergonomics: 3, recoilModifier: -0.02 }, { avg24hPrice: null, lastLowPrice: null, buyFromTrader: [] }),
+    [MOD.muz]: mod(MOD.muz, 'ДТК АК-74 5.45x39', 'ДТК', { ergonomics: -1, recoilModifier: -0.05 }),
+    [MOD.muz2]: mod(MOD.muz2, 'ДТК 5.45 «Ласточка»', 'Ласточка', { ergonomics: -2, recoilModifier: -0.12 }, { conflictingItems: [MOD.stock2] }),
+    [MOD.grip]: mod(MOD.grip, 'Пистолетная рукоятка АК', 'Рукоятка АК', { ergonomics: 8 }),
+    [MOD.cover]: mod(MOD.cover, 'Крышка ствольной коробки АК-74', 'Крышка', { ergonomics: 0 }),
+    [MOD.rear]: mod(MOD.rear, 'Целик АК-74', 'Целик', { ergonomics: 0 }),
+    [MOD.stock]: mod(MOD.stock, 'Приклад АК-74 деревянный', 'Приклад', { ergonomics: 3, recoilModifier: -0.21 }),
+    [MOD.stock2]: mod(MOD.stock2, 'Приклад Zenit PT Lock', 'PT Lock', { ergonomics: 4, recoilModifier: -0.3 }),
+    [MOD.mag]: item(MOD.mag, 'Магазин 6L20 5.45x39 на 30 патронов', '6L20', { types: ['mods'], properties: { propertiesType: 'ItemPropertiesMagazine', ergonomics: 1, recoilModifier: 0, capacity: 30, slots: [] } }),
+    [MOD.mag2]: item(MOD.mag2, 'Магазин 6L23 5.45x39 на 30 патронов', '6L23', { types: ['mods'], properties: { propertiesType: 'ItemPropertiesMagazine', ergonomics: -1.5, recoilModifier: 0, capacity: 30, slots: [] } }),
+    [MOD.scope]: item(MOD.scope, 'Прицел Leupold HAMR', 'HAMR', { types: ['mods'], properties: { propertiesType: 'ItemPropertiesScope', ergonomics: -3.5, recoilModifier: 0, zoomLevels: [[4]], slots: [] } }),
+  };
+}
 
 function raw() {
   const items = { items: {
@@ -23,6 +57,7 @@ function raw() {
     '56dff216d2720bbd668b4568': item('56dff216d2720bbd668b4568', '5.45x39мм HP', 'HP', { cat: 'ammo', types: ['ammo', 'noFlea'],
       buyFromTrader: [{ trader: PRAPOR, priceRUB: 66, minTraderLevel: 1 }],
       properties: { propertiesType: 'ItemPropertiesAmmo', caliber: 'Caliber545x39', damage: 76, armorDamage: 15, penetrationPower: 9, fragmentationChance: 0.35, initialSpeed: 884, projectileCount: 1, ammoType: 'bullet' } }),
+    ...builderItems(),
   }, itemCategories: Object.fromEntries(Object.entries(CAT).map(([n, id]) => [id, { id, normalizedName: n }])), fleaMarket: { minPlayerLevel: 15, sellOfferFeeRate: 0.05, sellRequirementFeeRate: 0.05 } };
   const zone = (x, y, z) => ({ map: CUSTOMS, position: { x, y, z }, outline: [{ x: x - 2, y, z: z - 2 }, { x: x + 2, y, z: z - 2 }, { x: x + 2, y, z: z + 2 }, { x: x - 2, y, z: z + 2 }], top: y + 1, bottom: y - 1 });
   const tasks = { tasks: {
@@ -55,4 +90,4 @@ function raw() {
   return { items, tasks, maps, hideout, traders, mapsCfg };
 }
 
-module.exports = { raw, bundle: () => ({ ...buildBundle(raw()), mode: 'regular', updated: new Date().toISOString() }), CUSTOMS };
+module.exports = { AK, AK_PRESET, MOD, raw, bundle: () => ({ ...buildBundle(raw()), mode: 'regular', updated: new Date().toISOString() }), CUSTOMS };

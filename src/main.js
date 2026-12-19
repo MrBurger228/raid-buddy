@@ -8,6 +8,7 @@ const { DataManager } = require('./data');
 const { GameWatcher } = require('./gamewatch');
 const { createHandler, listen } = require('./server');
 const { createUpdater } = require('./updater');
+const { Squad, newCode } = require('./squad');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 
@@ -22,8 +23,13 @@ function log(msg) {
 let store, data, watcher, mainWin, quickWin, localServer, phoneServer, localPort, tray;
 let quitting = false;
 let updater = null;
+let squad = null;
 const listeners = [];
-function broadcast(event, payload) { for (const fn of listeners) fn(event, payload); }
+function broadcast(event, payload) {
+  for (const fn of listeners) fn(event, payload);
+  // отряду сообщаем о своей карте, позиции и квестах
+  if (squad && ['raid', 'position', 'progress', 'mode'].includes(event)) squad.touch();
+}
 
 const loading = {};     // mode -> Promise
 const raid = { mapId: null, raidId: null, phase: 'menu', startedAt: null, loadingAt: null, endedAt: null };
@@ -231,6 +237,12 @@ const ctx = {
     await ensureBundle(mode);
     return data.gz(mode);
   },
+  builder: async (mode, gzip) => {
+    mode = mode === 'pve' ? 'pve' : (mode === 'regular' ? 'regular' : store.mode());
+    await ensureBundle(mode);
+    if (!data.builder(mode)) return null;
+    return gzip ? { gz: data.builderGzip(mode) } : { json: data.builder(mode) };
+  },
   version: app.getVersion(),
   phoneClients: (d) => { phones = Math.max(0, phones + d); broadcast('phones', { count: phones }); },
   state: ({ remote }) => {
@@ -238,7 +250,7 @@ const ctx = {
     if (remote) delete settings.phoneToken;
     return {
       settings, progress: store.current(), raid: raidState(), status: gameStatus, update: updater ? updater.state() : null, phones,
-      logs: logLines.slice(-60), remote, version: app.getVersion(),
+      logs: logLines.slice(-60), remote, version: app.getVersion(), squad: squad ? squad.state() : { active: false },
     };
   },
   patchProgress: (body) => {
@@ -246,7 +258,7 @@ const ctx = {
     const bundle = data.bundles[store.mode()];
     for (const op of body.ops || []) {
       const { section, key, value } = op;
-      if (!['tasks', 'objectives', 'hideout', 'have', 'kappa', 'markers', 'deferred', 'fav'].includes(section)) continue;
+      if (!['tasks', 'objectives', 'hideout', 'have', 'kappa', 'markers', 'deferred', 'fav', 'builds'].includes(section)) continue;
       if (value === null || value === undefined || value === false || value === 0) delete p[section][key];
       else p[section][key] = value;
       if (section === 'tasks' && (value === 'active' || value === 'done') && op.cascade !== false) {
@@ -332,6 +344,27 @@ const ctx = {
     const qr = urls[0] ? await QRCode.toDataURL(urls[0], { margin: 1, width: 260 }) : null;
     return { enabled: !!phoneServer, urls, qr };
   },
+  squad: async (body, { remote }) => {
+    const pcOnly = ['create', 'join', 'leave'];
+    if (remote && pcOnly.includes(body.type)) throw new Error('вступить в отряд или выйти можно только на компьютере');
+    if (body.type === 'create' || body.type === 'join') {
+      if (typeof body.name === 'string' && body.name.trim()) store.settings.squadName = body.name.trim().slice(0, 24);
+      const code = squad.join(body.type === 'create' ? newCode() : body.code);
+      store.settings.squadCode = code;
+      store.save();
+      return { ok: true, squad: squad.state(), name: store.settings.squadName };
+    }
+    if (body.type === 'leave') { squad.leave(); store.settings.squadCode = ''; store.save(); return { ok: true, squad: squad.state() }; }
+    if (body.type === 'name') {
+      store.settings.squadName = String(body.name || '').trim().slice(0, 24);
+      store.save(); squad.touch();
+      broadcast('settings', { settings: { ...store.settings, phoneToken: undefined } });
+      return { ok: true };
+    }
+    if (body.type === 'mark') return { ok: true, mark: squad.addMark(body) };
+    if (body.type === 'delMark') return { ok: squad.delMark(body.id) };
+    return { ok: false };
+  },
   action: async (body) => {
     if (body.type === 'openExternal' && /^https:\/\//.test(body.url)) { shell.openExternal(body.url); return { ok: true }; }
     if (body.type === 'pickFolder') {
@@ -359,6 +392,23 @@ async function boot() {
   watcher.on('status', (s) => { gameStatus = s; broadcast('status', s); });
   watcher.on('event', onGameEvent);
   watcher.on('position', onPosition);
+
+  squad = new Squad({
+    log,
+    getSelf: () => {
+      const last = positions[positions.length - 1];
+      const prog = store.current();
+      return {
+        name: store.settings.squadName || 'Боец', mapId: raid.mapId, phase: raid.phase,
+        pos: last && (!last.mapId || last.mapId === raid.mapId) ? { ...last.position, r: last.rotation || 0 } : null,
+        posTime: last ? last.time : null,
+        tasks: Object.keys(prog.tasks).filter((id) => prog.tasks[id] === 'active' && !(prog.deferred || {})[id]),
+        level: store.settings.playerLevel, mode: store.mode(), version: app.getVersion(),
+      };
+    },
+  });
+  squad.on('change', (st) => broadcast('squad', st));
+  if (store.settings.squadCode) { try { squad.join(store.settings.squadCode); } catch { store.settings.squadCode = ''; } }
 
   localServer = await listen(createHandler(ctx, { requireToken: false }), '127.0.0.1', 0);
   localPort = localServer.address().port;
@@ -458,5 +508,5 @@ function applyAutoStart() {
 app.on('second-instance', showMain);
 app.on('before-quit', () => { quitting = true; });
 app.whenReady().then(boot);
-app.on('will-quit', () => { globalShortcut.unregisterAll(); if (store) store.flush(); });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); if (squad) squad.leave(true); if (store) store.flush(); });
 app.on('window-all-closed', () => app.quit());

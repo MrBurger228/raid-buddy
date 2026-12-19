@@ -110,6 +110,15 @@ function createHandler(ctx, { requireToken }) {
         }
         return send(req, res, 200, await ctx.bundleJson(mode));
       }
+      if (p === '/api/builder') {
+        const r = await ctx.builder(url.searchParams.get('mode'), /gzip/.test(req.headers['accept-encoding'] || ''));
+        if (!r) return send(req, res, 503, { error: 'данные для сборщика ещё не готовы' });
+        if (r.gz) {
+          res.writeHead(200, { 'Content-Type': MIME['.json'], 'Content-Encoding': 'gzip', 'Content-Length': r.gz.length, 'Cache-Control': 'no-store' });
+          return res.end(r.gz);
+        }
+        return send(req, res, 200, r.json);
+      }
       if (p === '/api/state') return send(req, res, 200, ctx.state({ remote: requireToken }));
       if (p === '/api/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
@@ -142,6 +151,10 @@ function createHandler(ctx, { requireToken }) {
       if (p === '/api/position' && req.method === 'POST') {
         const body = await readBody(req);
         return send(req, res, 200, ctx.manualPosition(body));
+      }
+      if (p === '/api/squad' && req.method === 'POST') {
+        const body = await readBody(req);
+        return send(req, res, 200, await ctx.squad(body, { remote: requireToken }));
       }
       if (p === '/api/phone') {
         if (requireToken) return send(req, res, 403, { error: 'forbidden' });

@@ -163,13 +163,13 @@ function buildNeed() {
 // ---------- карта: дерево отрисовки ----------
 const MapView = (() => {
   let map = null, mapId = null, cfg = null, svgEl = null, baseTiles = null, floorTiles = null;
-  let groups = {}, playerMarker = null, markersMeta = [], canvas = null;
+  let groups = {}, playerMarker = null, markersMeta = [], canvas = null, squadMeta = [];
   let counts = {}, sidx = [], contLayers = [], ruler = null;
   // [ключ, название, цвет, включён по умолчанию, раздел]
   const LAYERS = [
     ['pmc', 'Выходы ЧВК', '#7fc06b', true, 'main'], ['scav', 'Выходы Дикого', '#e3c94f', true, 'main'], ['shared', 'Общие / совместные', '#b58be0', true, 'main'],
     ['transits', 'Переходы на другие карты', '#5fd0d6', true, 'main'], ['quests', 'Цели квестов', '#ff8c3a', true, 'main'],
-    ['custom', 'Мои метки', '#4fb3ff', true, 'main'], ['trail', 'Мой путь', '#ffd75e', true, 'main'], ['labels', 'Названия мест', '#ffffff', true, 'main'],
+    ['squad', 'Отряд и его метки', '#ff7ab6', true, 'main'], ['custom', 'Мои метки', '#4fb3ff', true, 'main'], ['trail', 'Мой путь', '#ffd75e', true, 'main'], ['labels', 'Названия мест', '#ffffff', true, 'main'],
     ['bosses', 'Боссы', '#e0534a', true, 'danger'], ['hazards', 'Опасные зоны', '#d9433a', true, 'danger'], ['snipers', 'Снайперы-Дикие', '#d36bd3', false, 'danger'],
     ['stationary', 'Станковые пулемёты', '#9a9a9a', false, 'danger'], ['spawns', 'Спавны игроков', '#eeeeee', false, 'danger'],
     ['keys', 'Запертые двери (ключи)', '#c9c9c9', false, 'doors'], ['switches', 'Рубильники и кнопки', '#f2a541', false, 'doors'],
@@ -179,7 +179,7 @@ const MapView = (() => {
   ];
   const SECTIONS = [['main', 'Основное'], ['danger', 'Опасности'], ['doors', 'Двери и рубильники'], ['loot', 'Лут на полу (где может лежать)'], ['cont', 'Контейнеры']];
   const ALWAYS = ['quests', 'custom', 'trail', 'labels'];
-  const LAYER_IC = { pmc: 'door-open', scav: 'door-open', shared: 'door-open', transits: 'arrow-left-right', quests: 'target', bosses: 'skull',
+  const LAYER_IC = { squad: 'users', pmc: 'door-open', scav: 'door-open', shared: 'door-open', transits: 'arrow-left-right', quests: 'target', bosses: 'skull',
     keys: 'key-round', hazards: 'triangle-alert', labels: 'info', custom: 'star', trail: 'footprints', spawns: 'user', stationary: 'crosshair',
     snipers: 'crosshair', switches: 'zap', l_valuables: 'gem', l_tech: 'cpu', l_keys: 'key-round', l_meds: 'pill', l_bpdocs: 'file-text',
     l_flyer: 'image', l_other: 'package' };
@@ -546,6 +546,7 @@ const MapView = (() => {
     }
     questMarkers();
     drawCustom();
+    drawSquad();
 
     map.on('mousemove', (e) => { const c = $('#coords'); if (c) c.textContent = `x ${e.latlng.lng.toFixed(0)}  z ${e.latlng.lat.toFixed(0)}`; });
     map.on('contextmenu', (e) => addCustomPrompt(e.latlng));
@@ -583,9 +584,47 @@ const MapView = (() => {
     }
   }
 
+  // отряд: где друзья (по их скриншотам) и общие метки
+  function squadArrow(color, rotation, name) {
+    let add = cfg.coordinateRotation || 0;
+    if (add === 90 || add === 270) add += 180;
+    const r = (rotation || 0) + add;
+    return L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17],
+      html: `<div class="player mate"><svg viewBox="0 0 40 40" style="transform: rotate(${r}deg)"><path d="M20 3 L27 16 L20 13 L13 16 Z" fill="${color}" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/><circle cx="20" cy="20" r="7" fill="${color}" stroke="#000" stroke-width="2.2"/></svg><span class="mate-name" style="border-color:${color}">${esc(name)}</span></div>` });
+  }
+  function drawSquad() {
+    if (!groups.squad) return;
+    groups.squad.clearLayers();
+    sidx = sidx.filter((e) => e.g !== 'squad');
+    markersMeta = markersMeta.filter((x) => !squadMeta.includes(x.m));
+    squadMeta = []; counts.squad = 0;
+    const q = S.squad;
+    if (!q || !q.active) return;
+    const here = mapGroup(mapId);
+    const colorOf = (by) => (by === q.me ? '#ffd75e' : ((q.members.find((m) => m.id === by) || {}).color || '#ff7ab6'));
+    const nameOf = (by) => (by === q.me ? 'Вы' : ((q.members.find((m) => m.id === by) || {}).name || 'Боец'));
+    for (const mem of q.members) {
+      if (!mem.pos || !here.includes(mem.mapId)) continue;
+      const ago = mem.posTime ? agoText(mem.posTime) : '';
+      const mk = L.marker(pos(mem.pos), { icon: squadArrow(mem.color, mem.pos.r, mem.name), zIndexOffset: 1500 })
+        .bindPopup(`<b>${esc(mem.name)}</b><br>Позиция по скриншоту${ago ? ', ' + esc(ago) : ''}<br><span class="muted">высота ${mem.pos.y.toFixed(1)}</span>`)
+        .addTo(groups.squad);
+      markersMeta.push({ m: mk, p: mem.pos }); squadMeta.push(mk); counts.squad++;
+      sidx.push({ txt: mem.name.toLowerCase() + ' отряд', label: mem.name, g: 'squad', p: mem.pos, ref: mk });
+    }
+    for (const mk of q.marks) {
+      if (!here.includes(mk.mapId)) continue;
+      const m = addMarker('squad', mk, colorOf(mk.by), `<b>${esc(mk.text || 'Метка отряда')}</b><br><span class="muted">поставил(а): ${esc(nameOf(mk.by))}</span>${mk.mine ? `<br><button class="small" data-act="sqDelMark" data-id="${esc(mk.id)}">Удалить</button>` : ''}`, { size: 22, text: 'flag', label: (mk.text || 'Метка') + ' · ' + nameOf(mk.by) });
+      squadMeta.push(m);
+    }
+    refreshFloorFade();
+  }
+
   function addCustomPrompt(latlng) {
+    const sq = S.squad && S.squad.active;
     const html = `<div style="display:flex;flex-direction:column;gap:6px;min-width:200px"><b>Новая метка</b>
       <input id="mkText" placeholder="Например: тайник, ключ, засада" maxlength="60">
+      ${sq ? `<label class="row small"><input type="checkbox" id="mkSquad" checked> ${ic('users', 'sm')} Показать отряду</label>` : ''}
       <div class="row">${['#4fb3ff', '#7fc06b', '#e3c94f', '#e0534a', '#b58be0'].map((c, i) => `<label><input type="radio" name="mkc" value="${c}" ${i === 0 ? 'checked' : ''}><span class="dot" style="background:${c}"></span></label>`).join('')}</div>
       <button class="primary" id="mkSave">Сохранить</button></div>`;
     const popup = L.popup().setLatLng(latlng).setContent(html).openOn(map);
@@ -596,6 +635,13 @@ const MapView = (() => {
       const color = (el.querySelector('input[name=mkc]:checked') || {}).value;
       const last = (S.raid.positions || []).slice(-1)[0];
       const mk = { id: Date.now().toString(36), x: latlng.lng, z: latlng.lat, y: last ? last.position.y : undefined, text: input.value.trim(), color };
+      const toSquad = el.querySelector('#mkSquad');
+      if (toSquad && toSquad.checked) {
+        api('/api/squad', { type: 'mark', mapId, x: mk.x, z: mk.z, y: mk.y, text: mk.text })
+          .then(() => toast('Метка отправлена отряду', 'flag', 1800)).catch((e) => toast(e.message));
+        map.closePopup();
+        return;
+      }
       setProgress([{ section: 'markers', key: mapId, value: [...(S.progress.markers[mapId] || []), mk] }]);
       map.closePopup();
     };
@@ -627,6 +673,7 @@ const MapView = (() => {
   return {
     LAYERS, LAYER_IC, build, search, goto, rulerToggle, setAll, renderLayerList, rulerOn: () => !!ruler, zoom: (d) => map && (d > 0 ? map.zoomIn() : map.zoomOut()), drawPlayer, toggleLayer, layersState, setFloor,
     current: () => mapId, alive: () => !!map && document.body.contains(map.getContainer()),
+    drawSquad: () => { if (map) drawSquad(); },
     refreshQuests: () => { if (!map) return; groups.quests.clearLayers(); markersMeta = markersMeta.filter((x) => x.m._map); questMarkers(); drawCustom(); refreshFloorFade(); },
     centre: () => { ui.map.follow = true; drawPlayer(true); },
     invalidate: () => map && map.invalidateSize(),
@@ -639,14 +686,16 @@ const FLOOR_RU = {
 
 // ---------- общие куски интерфейса ----------
 const NAV = [
-  ['overview', 'compass', 'Обзор', 'Рейд'], ['map', 'map', 'Карта'], ['quests', 'scroll-text', 'Квесты'], ['keys', 'key-round', 'Ключи для квестов'], ['traders', 'store', 'Торговцы'],
+  ['overview', 'compass', 'Обзор', 'Рейд'], ['map', 'map', 'Карта'], ['squad', 'users', 'Отряд'], ['quests', 'scroll-text', 'Квесты'], ['keys', 'key-round', 'Ключи для квестов'], ['traders', 'store', 'Торговцы'],
   ['items', 'coins', 'Цены', 'Лут'], ['tiers', 'medal', 'Тир-лист лута'], ['needed', 'backpack', 'Нужно найти'], ['hideout', 'house', 'Убежище'], ['kappa', 'trophy', 'Каппа'],
-  ['guide', 'graduation-cap', 'Гид новичка', 'Справка'], ['bosses', 'skull', 'Боссы'], ['ammo', 'crosshair', 'Патроны'],
+  ['guide', 'graduation-cap', 'Гид новичка', 'Справка'], ['bosses', 'skull', 'Боссы'], ['ammo', 'crosshair', 'Патроны'], ['builder', 'wrench', 'Сборка оружия'],
   ['settings', 'settings', 'Настройки', ''],
 ];
 // Заголовок и пояснение для каждой страницы — чтобы новичку было понятно, что это и зачем.
 const PAGES = {
   overview: ['compass', 'Обзор', 'С чего начать рейд: на какой карте больше всего ваших задач, что взять с собой и где выходы.'],
+  squad: ['users', 'Отряд', 'Играете с друзьями? Создайте отряд и отправьте им код — вы увидите друг друга на карте (по скриншотам PrtScn), общие квесты и метки.'],
+  builder: ['wrench', 'Сборка оружия', 'Соберите оружие из настоящих деталей: что куда ставится, как меняются отдача и эргономика и сколько стоит сборка.'],
   quests: ['scroll-text', 'Квесты', 'Все задания торговцев. Взятые в игре квесты отмечаются сами по логам. Раскройте квест, чтобы увидеть цели и отметить прогресс.'],
   items: ['coins', 'Цены предметов', 'Сколько стоит предмет на барахолке и у торговцев, и нужен ли он для квестов, убежища или Каппы. Продавать или оставить — видно сразу.'],
   keys: ['key-round', 'Ключи для квестов', 'Какие ключи нужны для ваших квестов, сколько стоят и где дверь. Отмечайте, сколько ключей уже лежит в схроне — тогда не купите лишний.'],
@@ -664,7 +713,7 @@ const pageHead = (k) => { const p = PAGES[k]; return p ? `<div class="page-head"
 function renderNav() {
   const act = B ? Object.values(B.tasks).filter((t) => taskStatus(t.id) === 'active').length : 0;
   $('#nav').innerHTML = `<div class="logo"><img src="/static/icon.png" alt=""><div><b>RAID BUDDY</b><small>помощник для Таркова</small></div></div>` +
-    NAV.map(([k, ico, name, sect]) => `${sect !== undefined ? (sect ? `<div class="sect">${sect}</div>` : '<div class="sect"></div>') : ''}<a href="#${k}" class="${view === k ? 'active' : ''}">${ic(ico)}<span>${name}</span>${k === 'quests' && act ? `<span class="badge">${act}</span>` : ''}</a>`).join('') +
+    NAV.map(([k, ico, name, sect]) => `${sect !== undefined ? (sect ? `<div class="sect">${sect}</div>` : '<div class="sect"></div>') : ''}<a href="#${k}" class="${view === k ? 'active' : ''}">${ic(ico)}<span>${name}</span>${k === 'quests' && act ? `<span class="badge">${act}</span>` : ''}${k === 'squad' && S.squad && S.squad.active ? `<span class="badge">${S.squad.members.length + 1}</span>` : ''}</a>`).join('') +
     `<div class="nav-foot">${S.version ? 'v' + esc(S.version) + ' · ' : ''}данные tarkov.dev</div>`;
   const nav = $('#nav'), a = nav.querySelector('a.active');
   if (a && nav.scrollWidth > nav.clientWidth + 4) { // телефон: меню прокручивается вбок
@@ -872,7 +921,9 @@ function renderMapInfo() {
   const box = $('#mapRaidInfo'); if (!box) return;
   const m = B.maps[ui.map.mapId]; if (!m) return;
   const plan = raidPlan(mapGroup(m.id));
-  box.innerHTML = `<div class="legend-sect">Ваши задачи здесь</div>${plan.tasks.length ? plan.tasks.map(({ t, objs }) => `<div class="small" style="margin-bottom:8px"><b>${esc(t.name)}</b>${objs.map((o) => `<div class="obj"><input type="checkbox" data-obj="${o.id}" data-count="${o.count || 1}" ${objComplete(o) ? 'checked' : ''}><span class="txt">${esc(o.description)}</span></div>`).join('')}</div>`).join('') : '<div class="muted small">Нет активных задач на этой карте.</div>'}
+  const q = S.squad;
+  const mates = q && q.active ? q.members.filter((x) => mapGroup(m.id).includes(x.mapId)) : [];
+  box.innerHTML = `${mates.length ? `<div class="legend-sect">Отряд на этой карте</div>${mates.map((x) => `<div class="small row"><span class="dot" style="background:${x.color}"></span><b>${esc(x.name)}</b><span class="muted">${x.posTime ? esc(agoText(x.posTime)) : 'позиции нет'}</span></div>`).join('')}` : ''}<div class="legend-sect">Ваши задачи здесь</div>${plan.tasks.length ? plan.tasks.map(({ t, objs }) => `<div class="small" style="margin-bottom:8px"><b>${esc(t.name)}</b>${objs.map((o) => `<div class="obj"><input type="checkbox" data-obj="${o.id}" data-count="${o.count || 1}" ${objComplete(o) ? 'checked' : ''}><span class="txt">${esc(o.description)}</span></div>`).join('')}</div>`).join('') : '<div class="muted small">Нет активных задач на этой карте.</div>'}
     <div class="legend-sect">Боссы</div>${m.bosses.filter((b) => b.chance > 0).map((b) => `<div class="small">${ic('skull', 'sm')} ${esc((B.mobs[b.mob] || {}).name || b.mob)} — ${Math.round(b.chance * 100)}%</div>`).join('') || '<div class="muted small">нет</div>'}`;
 }
 function afterMap() {
@@ -901,6 +952,76 @@ function afterMap() {
     const o = e.target.dataset.obj;
     if (o) setProgress([{ section: 'objectives', key: o, value: e.target.checked ? Number(e.target.dataset.count) : null }]);
   };
+}
+
+// ---------- Отряд ----------
+const PHASE_RU = { menu: 'в меню', loading: 'загружается в рейд', raid: 'в рейде' };
+function sqTyping() { const a = document.activeElement; return !!(a && /^sq/.test(a.id || '')); }
+function viewSquad() {
+  const q = S.squad || { active: false };
+  const how = `<div class="card"><h3 class="card-title">${ic('info')} Как это работает</h3>
+    <div class="howto">
+      <div class="n">1</div><div>Один создаёт отряд и отправляет код друзьям (в Discord или Telegram). Остальные вводят код здесь же. У всех должен быть Raid Buddy.</div>
+      <div class="n">2</div><div>В рейде каждый жмёт <kbd>PrtScn</kbd> — позиция появляется на карте у всех. Цвет стрелки — цвет друга.</div>
+      <div class="n">3</div><div>Правая кнопка мыши по карте → «Показать отряду» — метка появится у всех (например, «лут тут», «снайпер»).</div>
+      <div class="n">4</div><div>Внизу видно общие квесты: их удобно делать вместе.</div>
+    </div>
+    <div class="muted small">Своего сервера у Raid Buddy нет: сообщения идут через бесплатные публичные серверы-посредники, но зашифрованы кодом отряда — без кода их никто не прочитает. Передаётся только имя, карта, позиция по скриншоту, уровень и список взятых квестов.</div></div>`;
+  if (!q.active) {
+    if (S.remote) return `<div class="card">${ic('users')} Создать отряд или войти в него можно в приложении на компьютере. Когда вы в отряде, друзья будут видны и здесь, на карте телефона.</div>${how}`;
+    return `<div class="grid cols2">
+      <div class="card"><h3 class="card-title">${ic('user-plus')} Создать отряд</h3>
+        <p class="muted small" style="margin-top:0">Получите код и отправьте его друзьям.</p>
+        <label class="col small">Ваше имя в отряде<input id="sqName" maxlength="24" value="${esc(S.settings.squadName || '')}" placeholder="Ник в игре"></label>
+        <button class="primary" style="margin-top:12px" data-act="sqCreate">${ic('users', 'sm')} Создать отряд</button></div>
+      <div class="card"><h3 class="card-title">${ic('link')} Войти по коду</h3>
+        <p class="muted small" style="margin-top:0">Друг уже создал отряд? Вставьте его код.</p>
+        <label class="col small">Код отряда<input id="sqCode" maxlength="20" placeholder="ABCD-EFGH-JKLM" style="text-transform:uppercase;letter-spacing:2px"></label>
+        <label class="col small" style="margin-top:8px">Ваше имя в отряде<input id="sqName2" maxlength="24" value="${esc(S.settings.squadName || '')}" placeholder="Ник в игре"></label>
+        <button class="primary" style="margin-top:12px" data-act="sqJoin">${ic('send', 'sm')} Войти</button></div>
+    </div><div style="margin-top:14px">${how}</div>`;
+  }
+  const me = { id: q.me, name: S.settings.squadName || 'Вы', color: '#ffd75e', mapId: S.raid.mapId, phase: S.raid.phase, level: S.settings.playerLevel,
+    tasks: Object.keys(S.progress.tasks).filter((id) => S.progress.tasks[id] === 'active' && !isDeferred(id)), mode: S.settings.gameMode === 'pve' ? 'pve' : 'regular',
+    pos: (S.raid.positions || []).length ? 1 : null, posTime: ((S.raid.positions || []).slice(-1)[0] || {}).time, self: true };
+  const all = [me, ...q.members];
+  // общие квесты: взяты хотя бы у двоих
+  const byTask = {};
+  for (const m of all) for (const id of m.tasks || []) if (B.tasks[id]) (byTask[id] = byTask[id] || []).push(m);
+  const common = Object.entries(byTask).filter(([, ms]) => ms.length > 1).sort((a, b) => b[1].length - a[1].length);
+  const link = q.links ? `<span class="pill live">${ic('wifi', 'sm')} связь есть</span>` : `<span class="pill warn">${ic('wifi', 'sm')} подключаюсь…</span>`;
+  const memberCard = (m) => {
+    const onMap = m.mapId && B.maps[m.mapId] ? B.maps[m.mapId].name : null;
+    const myTasksHere = m.mapId ? (m.tasks || []).filter((id) => B.tasks[id] && objOnMapsAny(B.tasks[id], mapGroup(m.mapId))).length : 0;
+    return `<div class="card sq-member" style="border-color:${m.color}55">
+      <div class="row"><span class="sq-dot" style="background:${m.color}"></span><b class="grow">${esc(m.name)}${m.self ? ' <span class="muted small">(вы)</span>' : ''}</b>${m.level ? `<span class="pill">ур. ${m.level}</span>` : ''}</div>
+      <div class="small" style="margin-top:8px">${ic(m.phase === 'raid' ? 'crosshair' : 'map', 'sm')} ${esc(PHASE_RU[m.phase] || 'в меню')}${onMap ? `: <b>${esc(onMap)}</b>` : ''}</div>
+      <div class="small muted">${ic('map-pin', 'sm')} ${m.posTime ? 'позиция ' + esc(agoText(m.posTime)) : 'позиции пока нет — PrtScn в рейде'}</div>
+      <div class="small muted">${ic('scroll-text', 'sm')} квестов в работе: ${(m.tasks || []).length}${myTasksHere ? `, на этой карте: ${myTasksHere}` : ''}</div>
+      ${!m.self && m.mode !== (S.settings.gameMode === 'pve' ? 'pve' : 'regular') ? `<div class="small warn">${ic('triangle-alert', 'sm')} играет в ${m.mode === 'pve' ? 'PvE' : 'PvP'}</div>` : ''}
+      ${!m.self && m.pos && m.mapId ? `<button class="small" style="margin-top:8px" data-act="sqShow" data-id="${esc(m.id)}">${ic('locate-fixed', 'sm')} Показать на карте</button>` : ''}
+    </div>`;
+  };
+  return `<div class="card sq-head">
+      <div class="row"><div class="grow"><div class="muted small">Код отряда — отправьте друзьям</div><div class="sq-code">${esc(q.code)}</div></div>
+        ${S.remote ? '' : `<button data-act="sqCopy">${ic('copy', 'sm')} Скопировать</button>`}${link}</div>
+      ${S.remote ? '' : `<div class="row" style="margin-top:12px"><label class="row small">Ваше имя: <input id="sqRename" maxlength="24" value="${esc(S.settings.squadName || '')}" placeholder="Ник в игре" style="width:180px"></label>
+        <span class="spacer"></span><button class="small" data-act="sqLeave">${ic('log-out', 'sm')} Выйти из отряда</button></div>`}
+    </div>
+    <div class="grid cols3" style="margin-top:14px">${all.map(memberCard).join('')}
+      ${q.members.length ? '' : `<div class="card sq-wait">${ic('users')}<div><b>Ждём друзей</b><div class="muted small">Они появятся здесь через несколько секунд после того, как введут код.</div></div></div>`}
+    </div>
+    <div class="card" style="margin-top:14px"><h3 class="card-title">${ic('swords')} Общие квесты</h3>
+      ${common.length ? common.map(([id, ms]) => { const t = B.tasks[id]; return `<div class="row sq-task"><div class="grow"><b>${esc(t.name)}</b> <span class="muted small">${esc(trader(t.trader).name)}${t.map ? ' · ' + esc(mapName(t.map)) : ''}</span></div>
+        <div class="row" style="gap:4px">${ms.map((m) => `<span class="pill" style="border-color:${m.color};color:${m.color}">${esc(m.self ? 'вы' : m.name)}</span>`).join('')}</div></div>`; }).join('')
+        : '<div class="muted small">Пока нет квестов, взятых у двоих и больше.</div>'}
+    </div>
+    ${q.marks.length ? `<div class="card" style="margin-top:14px"><h3 class="card-title">${ic('flag')} Метки отряда</h3>${q.marks.map((mk) => `<div class="row small" style="margin-bottom:4px"><span class="sq-dot" style="background:${mk.mine ? '#ffd75e' : ((q.members.find((x) => x.id === mk.by) || {}).color || '#888')}"></span><b>${esc(mk.text || 'Метка')}</b><span class="muted">${esc(mapName(mk.mapId))} · ${esc(agoText(mk.time))}</span><span class="spacer"></span><button class="small" data-act="sqMarkGo" data-id="${esc(mk.id)}">${ic('map-pin', 'sm')} На карте</button>${mk.mine ? `<button class="small ghost" data-act="sqDelMark" data-id="${esc(mk.id)}">${ic('x', 'sm')}</button>` : ''}</div>`).join('')}</div>` : ''}
+    <div style="margin-top:14px">${how}</div>`;
+}
+function objOnMapsAny(t, ids) { return (t.map && ids.includes(t.map)) || t.objectives.some((o) => objOnMaps(o, t, ids)); }
+function squadApi(body) {
+  return api('/api/squad', body).then((r) => { if (r.squad) S.squad = r.squad; if (r.name !== undefined) S.settings.squadName = r.name; return r; });
 }
 
 // ---------- Квесты ----------
@@ -1447,6 +1568,8 @@ const GUIDE = () => [
       <div class="n">2</div><div>Берите квесты у торговцев в игре — они сами появятся во вкладке «Квесты» и на карте. Ничего не нужно вводить руками.</div>
       <div class="n">3</div><div>В рейде нажмите <kbd>PrtScn</kbd>. Игра сохранит скриншот с координатами в имени файла, а Raid Buddy сразу покажет вашу точку и направление взгляда на карте — на ПК и на телефоне.</div>
       <div class="n">4</div><div>Перед рейдом откройте «Обзор»: там видно, на какой карте больше всего ваших задач, что взять с собой и где выходы.</div>
+      <div class="n">5</div><div>Играете с друзьями? Вкладка «Отряд»: создайте отряд и отправьте код. Позиции друзей и общие метки будут на вашей карте.</div>
+      <div class="n">6</div><div>Не знаете, что поставить на оружие? «Сборка оружия» покажет, какие детали подходят, как они меняют отдачу и сколько стоит сборка.</div>
     </div>
     <div class="hint neutral">${ic('keyboard')}<div>Клавишу скриншота можно переназначить в игре: <b>Настройки → Управление → «Скриншот»</b>. Удобно повесить её на боковую кнопку мыши, чтобы отмечаться на карте, не отпуская оружие.</div></div>`],
   ['target', 'Суть рейда', `<ul>
@@ -1606,7 +1729,7 @@ function render() {
   const v = $('#view');
   v.classList.toggle('full', view === 'map');
   const fn = { overview: viewOverview, map: viewMap, quests: viewQuests, items: viewItems, needed: viewNeeded, hideout: viewHideout,
-    kappa: viewKappa, bosses: viewBosses, ammo: viewAmmo, settings: viewSettings, guide: viewGuide, keys: viewKeys, tiers: viewTiers, traders: viewTraders }[view] || viewOverview;
+    kappa: viewKappa, bosses: viewBosses, ammo: viewAmmo, settings: viewSettings, guide: viewGuide, keys: viewKeys, tiers: viewTiers, traders: viewTraders, squad: viewSquad, builder: viewBuilder }[view] || viewOverview;
   const switched = render.last !== view;
   render.last = view;
   const scroll = switched ? 0 : v.scrollTop;
@@ -1616,6 +1739,7 @@ function render() {
   if (view === 'map') afterMap();
   if (view === 'items' && ui.items.sel) drawPriceChart(ui.items.sel);
   if (view === 'settings') afterSettings();
+  if (view === 'builder') afterBuilder();
 }
 // перерисовка с сохранением фокуса в поле ввода
 function rerenderKeepFocus() {
@@ -1673,6 +1797,24 @@ document.addEventListener('click', (e) => {
       if (document.fullscreenElement) document.exitFullscreen();
       else if (w && w.requestFullscreen) w.requestFullscreen().then(() => setTimeout(MapView.invalidate, 200)).catch(() => toast('Полный экран недоступен'));
     },
+    sqCreate: () => squadApi({ type: 'create', name: ($('#sqName') || {}).value || '' }).then(() => { render(); toast('Отряд создан. Скопируйте код и отправьте друзьям', 'users', 3500); }).catch((er) => toast(er.message)),
+    sqJoin: () => squadApi({ type: 'join', code: ($('#sqCode') || {}).value || '', name: ($('#sqName2') || {}).value || '' }).then(() => { render(); toast('Вы в отряде', 'users'); }).catch((er) => toast(er.message, 'circle-alert', 4000)),
+    sqLeave: () => {
+      if (el.dataset.confirm !== '1') { el.dataset.confirm = '1'; el.textContent = 'Точно выйти? Нажмите ещё раз'; return; }
+      squadApi({ type: 'leave' }).then(() => { render(); toast('Вы вышли из отряда'); });
+    },
+    sqCopy: () => copyText(S.squad.code).then(() => toast('Код скопирован: ' + S.squad.code, 'copy')),
+    sqShow: () => {
+      const m = S.squad.members.find((x) => x.id === id); if (!m || !m.pos) return;
+      ui.map.mapId = m.mapId; ui.map.floor = null; ui.map.focus = { mapId: m.mapId, p: m.pos, layer: 'squad' }; location.hash = 'map';
+      if (view === 'map') render();
+    },
+    sqMarkGo: () => {
+      const m = S.squad.marks.find((x) => x.id === id); if (!m) return;
+      ui.map.mapId = m.mapId; ui.map.floor = null; ui.map.focus = { mapId: m.mapId, p: m, layer: 'squad' }; location.hash = 'map';
+      if (view === 'map') render();
+    },
+    sqDelMark: () => squadApi({ type: 'delMark', id }).then(() => { if (view === 'map') MapView.drawSquad(); }),
     favToggle: () => setProgress([{ section: 'fav', key: id, value: !isFav(id) || null }]),
     qDefer: () => setProgress([{ section: 'deferred', key: id, value: !isDeferred(id) || null }]).then(() => toast(isDeferred(id) ? 'Квест отложен: он не будет мешать в плане рейда и на карте' : 'Квест возвращён', 'pause', 2200)),
     iTab: () => { ui.items.tab = v; render(); },
@@ -1706,7 +1848,8 @@ document.addEventListener('click', (e) => {
     checkUpdate: () => api('/api/action', { type: 'checkUpdate' }).catch((e) => toast(e.message)),
     installUpdate: () => { toast('Перезапускаю для обновления…'); api('/api/action', { type: 'installUpdate' }); },
   };
-  if (A[act]) { if (act !== 'oCheck') e.preventDefault(); A[act](); }
+  if (A[act]) { if (act !== 'oCheck') e.preventDefault(); A[act](); return; }
+  if (act.startsWith('bd') && builderAct(act, el)) e.preventDefault();
 });
 function findObj(id) { for (const t of Object.values(B.tasks)) for (const o of t.objectives) if (o.id === id) return o; return { id, count: 1 }; }
 
@@ -1722,6 +1865,7 @@ document.addEventListener('input', (e) => {
   if (map[k]) { map[k](); if (k !== 'hLevel') { clearTimeout(rerenderKeepFocus.t); rerenderKeepFocus.t = setTimeout(rerenderKeepFocus, k.endsWith('Search') ? 120 : 0); } }
 });
 document.addEventListener('change', (e) => {
+  if (e.target.id === 'sqRename') { squadApi({ type: 'name', name: e.target.value }).then(() => toast('Имя сохранено', 'check', 1400)); return; }
   const k = e.target.dataset.set;
   if (!k) return;
   let val = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
@@ -1803,6 +1947,11 @@ function connectEvents() {
       buildNeed();
       if (view !== 'map' && !QUICK) render();
     } catch { /* попробуем в следующий раз */ }
+  });
+  es.addEventListener('squad', (e) => {
+    S.squad = JSON.parse(e.data);
+    if (QUICK) return;
+    if (view === 'map' && MapView.alive()) { MapView.drawSquad(); renderMapInfo(); renderNav(); } else if (view === 'squad' && !sqTyping()) render(); else renderNav();
   });
   es.addEventListener('phones', (e) => { S.phones = JSON.parse(e.data).count; if (!QUICK) renderTop(); });
   es.addEventListener('log', (e) => {
