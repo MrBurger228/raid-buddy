@@ -1,11 +1,17 @@
 // Запуск интерфейса без Electron и без интернета (для проверки): node test/devserver.js [порт]
+// С настоящими данными tarkov.dev (нужен интернет): node test/devserver.js [порт] --real
 const path = require('path');
 const { createHandler, listen } = require('../src/server');
 const { DEFAULT_SETTINGS, emptyProgress } = require('../src/store');
 const fx = require('./fixture');
 
-const bundle = fx.bundle();
-const builderJson = JSON.stringify(require('../src/data').buildBuilder(fx.raw().items));
+let bundle = fx.bundle();
+let builderJson = JSON.stringify(require('../src/data').buildBuilder(fx.raw().items));
+if (process.argv.includes('--real')) {
+  const { DataManager } = require('../src/data');
+  const dm = new DataManager(require('path').join(require('os').tmpdir(), 'rb-devcache'), console.log);
+  dm.build('regular', {}).then((r) => { bundle = JSON.parse(r.json); bundle.mode = 'regular'; builderJson = r.builderJson; console.log('настоящие данные загружены'); });
+}
 const settings = { ...DEFAULT_SETTINGS, playerLevel: 10, phoneToken: 'test' };
 const progress = emptyProgress();
 progress.tasks['597a0f5686f774273b74f676'] = 'active';
@@ -52,7 +58,7 @@ const ctx = {
   action: async () => ({ ok: true }),
 };
 
-const port = Number(process.argv[2] || 7799);
+const port = Number(process.argv[2]) || 7799;
 listen(createHandler(ctx, { requireToken: false }), '127.0.0.1', port).then(() => {
   console.log('dev server on', port);
   // имитируем скриншот в рейде: игрок у общежитий, смотрит на север, на 3 этаже
