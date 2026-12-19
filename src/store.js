@@ -24,6 +24,8 @@ const DEFAULT_SETTINGS = {
   onboarded: false,          // мастер первого запуска пройден
   posSound: true,            // короткий звук, когда позиция по скриншоту получена
   autoUpdate: true,          // скачивать и ставить новые версии
+  squadCode: '',             // код отряда (пусто — не в отряде)
+  squadName: '',             // ваше имя в отряде
 };
 
 function emptyProgress() {
@@ -36,6 +38,7 @@ function emptyProgress() {
     markers: {},      // mapId -> [{id, x, z, y, text, color}]
     deferred: {},     // taskId -> true (квест отложен: не показывать в плане и на карте)
     fav: {},          // itemId -> true (избранные предметы)
+    builds: {},       // id -> сохранённая сборка оружия { id, name, weapon, mods, t }
     logCursor: '',    // время последней обработанной записи лога
   };
 }

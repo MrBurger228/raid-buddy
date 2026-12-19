@@ -677,3 +677,60 @@ kbd { font-family: var(--font); font-weight: 650; background: rgba(255,255,255,.
   .zoombox, .mapside.hidden ~ .zoombox { right: 10px; top: auto; bottom: 16px; }
   .maptools { max-width: calc(100% - 20px); }
 }
+
+/* ---------- 1.5.0: отряд ---------- */
+.sq-code { font-family: var(--font-head); font-size: 30px; letter-spacing: 4px; font-weight: 700; color: var(--accent); user-select: all; line-height: 1.2; }
+.sq-head { background: linear-gradient(135deg, var(--accent-soft), transparent 60%), var(--panel); }
+.sq-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; box-shadow: 0 0 0 3px rgba(0,0,0,.35), 0 0 12px currentColor; }
+.sq-member { border-width: 1.5px; }
+.sq-member .small { margin-top: 3px; }
+.sq-wait { display: flex; gap: 12px; align-items: center; border-style: dashed; color: var(--muted); }
+.sq-wait > .i { width: 30px; height: 30px; color: var(--dim); flex: none; }
+.sq-task { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.sq-task:last-child { border-bottom: 0; }
+.player.mate { width: 34px; height: 34px; }
+.player.mate svg { width: 34px; height: 34px; }
+.mate-name { position: absolute; left: 50%; top: 32px; transform: translateX(-50%); white-space: nowrap; font: 600 11px/1.2 var(--font); color: #fff;
+  background: rgba(8, 10, 12, .82); border: 1.5px solid; border-radius: 6px; padding: 1px 6px; pointer-events: none; }
+kbd { font: 600 11.5px/1 var(--font); padding: 2px 6px; border-radius: 5px; background: var(--panel3); border: 1px solid var(--line2); border-bottom-width: 2px; }
+
+/* ---------- 1.5.0: сборка оружия ---------- */
+.i.flip { transform: rotate(180deg); }
+.bd-weapons { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.bd-wcard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 6px;
+  transition: transform .15s var(--ease), border-color .15s, box-shadow .15s; }
+.bd-wcard:hover { transform: translateY(-2px); border-color: var(--accent); box-shadow: 0 10px 30px -12px var(--accent-glow); }
+.bd-wimg { height: 110px; display: grid; place-items: center; border-radius: 10px; background: radial-gradient(ellipse at 50% 55%, #262b31, #0e1013 75%); overflow: hidden; }
+.bd-wimg img { max-width: 94%; max-height: 100px; object-fit: contain; filter: drop-shadow(0 6px 10px rgba(0,0,0,.6)); }
+.bd-wname { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.bd-layout { display: grid; grid-template-columns: minmax(340px, 440px) 1fr; gap: 14px; align-items: start; }
+.bd-left { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 0; }
+.bd-img { height: 200px; display: grid; place-items: center; margin: 6px 0 10px; border-radius: 12px; background: radial-gradient(ellipse at 50% 55%, #2a3036, #0c0e10 72%); overflow: hidden; }
+.bd-img img { max-width: 96%; max-height: 190px; object-fit: contain; filter: drop-shadow(0 10px 16px rgba(0,0,0,.65)); }
+.bd-hero h2 { font-size: 18px; }
+.bd-stat { margin-bottom: 10px; }
+.bd-stat .row { margin-bottom: 4px; }
+.bd-tree { min-width: 0; }
+.bd-slot { border: 1px solid var(--line); border-radius: var(--radius-sm); margin-bottom: 6px; background: var(--panel2); transition: border-color .15s; }
+.bd-slot.open { border-color: var(--accent); }
+.bd-slot.need { border-color: rgba(242,180,90,.5); }
+.bd-slot-h { display: flex; align-items: center; gap: 10px; padding: 8px 10px; }
+.bd-slot-h:hover { background: var(--glass-hi); }
+.bd-slot-name { font-weight: 600; line-height: 1.25; }
+.bd-empty { width: 28px; height: 28px; border-radius: 4px; border: 1px dashed var(--line2); display: grid; place-items: center; color: var(--dim); flex: none; }
+.bd-bits { color: var(--muted); }
+.bd-picker { border-top: 1px solid var(--line); padding: 10px; }
+.bd-opts { display: flex; flex-direction: column; gap: 4px; max-height: 440px; overflow-y: auto; }
+.bd-opt { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 9px; border: 1px solid transparent; }
+.bd-opt.click:hover { background: var(--panel3); border-color: var(--line2); }
+.bd-opt.on { border-color: var(--accent); background: var(--accent-soft); }
+.bd-opt.off { opacity: .45; }
+.bd-opt .icon { width: 52px; height: 52px; }
+.bd-saved { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.bd-saved-i { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel2); }
+.bd-saved-i:hover { border-color: var(--accent); }
+.bd-saved-i img { width: 64px; height: 36px; object-fit: contain; }
+@media (max-width: 1100px) { .bd-layout { grid-template-columns: 1fr; } .bd-left { position: static; } }
+@media (max-width: 760px) { .sq-code { font-size: 24px; letter-spacing: 2px; white-space: nowrap; } .sq-head > .row:first-child > .grow { flex-basis: 100%; } .bd-weapons { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); } .bd-wimg { height: 80px; } }
+.click { cursor: pointer; }
+#bdLoad .spinner { margin: 0 auto 12px; }

@@ -5,10 +5,21 @@ const { DEFAULT_SETTINGS, emptyProgress } = require('../src/store');
 const fx = require('./fixture');
 
 const bundle = fx.bundle();
+const builderJson = JSON.stringify(require('../src/data').buildBuilder(fx.raw().items));
 const settings = { ...DEFAULT_SETTINGS, playerLevel: 10, phoneToken: 'test' };
 const progress = emptyProgress();
 progress.tasks['597a0f5686f774273b74f676'] = 'active';
 progress.tasks['5b4795fb86f7745876267770'] = 'active';
+// отряд из двух друзей на Таможне
+const squad = process.env.NOSQUAD ? { active: false, me: 'me', links: 2, linksTotal: 3, members: [], marks: [] } : {
+  active: true, code: 'K7QX-M2PA-9TRD', me: 'me', links: 2, linksTotal: 3,
+  members: [
+    { id: 'a1', name: 'Sasha_RU', color: '#4fb3ff', mapId: fx.CUSTOMS, phase: 'raid', level: 23, mode: 'regular', tasks: ['597a0f5686f774273b74f676'], pos: { x: 200, y: 1, z: 140, r: 200 }, posTime: Date.now() - 40e3, seen: Date.now() },
+    { id: 'b2', name: 'Molot', color: '#ff7ab6', mapId: fx.CUSTOMS, phase: 'raid', level: 15, mode: 'regular', tasks: ['597a0f5686f774273b74f676', '5b4795fb86f7745876267770'], pos: { x: 260, y: 1, z: 95, r: 300 }, posTime: Date.now() - 150e3, seen: Date.now() },
+  ],
+  marks: [{ id: 'mk1', by: 'a1', mapId: fx.CUSTOMS, x: 230, z: 120, text: 'Снайпер на крыше', time: Date.now() - 300e3, mine: false }],
+};
+settings.squadName = 'MrBurger';
 const raid = { mapId: fx.CUSTOMS, phase: 'raid', startedAt: Date.now() - 5 * 60e3, positions: [] };
 const listeners = [];
 const broadcast = (e, d) => listeners.forEach((f) => f(e, d));
@@ -18,7 +29,15 @@ const ctx = {
   onBroadcast: (f) => listeners.push(f),
   settings: () => settings,
   bundleJson: async () => JSON.stringify(bundle),
-  state: () => ({ settings, progress, raid, status: { logsFound: true, logsPath: 'C:/EFT/Logs', shotsFound: true, screenshotsPath: 'C:/Docs/Screens' }, logs: ['тест'], remote: !!process.env.REMOTE }),
+  builder: async () => ({ json: builderJson }),
+  squad: async (b) => {
+    if (b.type === 'create' || b.type === 'join') { squad.active = true; squad.code = 'K7QX-M2PA-9TRD'; }
+    if (b.type === 'leave') { squad.active = false; }
+    if (b.type === 'mark') squad.marks.push({ id: 'm' + Date.now(), by: 'me', mine: true, mapId: b.mapId, x: b.x, z: b.z, y: b.y, text: b.text, time: Date.now() });
+    broadcast('squad', squad);
+    return { ok: true, squad };
+  },
+  state: () => ({ squad, settings, progress, raid, status: { logsFound: true, logsPath: 'C:/EFT/Logs', shotsFound: true, screenshotsPath: 'C:/Docs/Screens' }, logs: ['тест'], remote: !!process.env.REMOTE }),
   patchProgress: (b) => { for (const op of b.ops || []) { if (op.value == null || op.value === false) delete progress[op.section][op.key]; else progress[op.section][op.key] = op.value; } return { ok: true, progress }; },
   patchSettings: async (b) => { Object.assign(settings, b); return { ok: true, settings }; },
   refresh: async () => {},

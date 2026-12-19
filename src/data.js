@@ -100,7 +100,9 @@ class DataManager {
     const bundle = buildBundle({ items, tasks, maps, hideout, traders, mapsCfg });
     bundle.mode = mode;
     bundle.updated = new Date().toISOString();
-    return { json: JSON.stringify(bundle), stale: this.sawStale };
+    let builderJson = null;
+    try { builderJson = JSON.stringify(buildBuilder(items)); } catch (e) { this.log(`Сборщик оружия: ${e.message}`); }
+    return { json: JSON.stringify(bundle), builderJson, stale: this.sawStale };
   }
 
   // Тяжёлая работа (17 МБ JSON, перевод) идёт в отдельном потоке, чтобы окно не подвисало.
@@ -132,6 +134,9 @@ class DataManager {
     }
     this.bundleJson[mode] = result.json;
     this.bundleGz[mode] = null;
+    this.builderJson = this.builderJson || {};
+    this.builderGz = this.builderGz || {};
+    if (result.builderJson) { this.builderJson[mode] = result.builderJson; this.builderGz[mode] = null; }
     this.bundles[mode] = JSON.parse(result.json);
     const b = this.bundles[mode];
     this.log(`Данные (${mode}) загружены${result.stale ? ' из кэша' : ''}: ${Object.keys(b.items).length} предметов, ${Object.keys(b.tasks).length} квестов`);
@@ -141,6 +146,14 @@ class DataManager {
   gz(mode) {
     if (!this.bundleGz[mode] && this.bundleJson[mode]) this.bundleGz[mode] = zlib.gzipSync(this.bundleJson[mode], { level: 6 });
     return this.bundleGz[mode];
+  }
+
+  builder(mode) { return (this.builderJson && this.builderJson[mode]) || null; }
+  builderGzip(mode) {
+    const j = this.builder(mode);
+    if (!j) return null;
+    if (!this.builderGz[mode]) this.builderGz[mode] = zlib.gzipSync(j, { level: 6 });
+    return this.builderGz[mode];
   }
 
   async priceHistory(mode, itemId) {
@@ -321,4 +334,57 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
   };
 }
 
-module.exports = { DataManager, translate, buildBundle };
+// ---------- Сборщик оружия ----------
+// Понятные названия слотов (в игре они сокращены: «Газ.кам.», «Ств.кор.»), по nameId слота.
+const SLOT_RU = {
+  mod_gas_block: 'Газовая камора', mod_launcher: 'Подствольник', mod_muzzle: 'Дульное устройство', mod_pistol_grip: 'Пистолетная рукоятка',
+  mod_reciever: 'Крышка ствольной коробки', mod_receiver: 'Ствольная коробка', mod_sight_rear: 'Целик', mod_sight_front: 'Мушка', mod_stock: 'Приклад',
+  mod_magazine: 'Магазин', mod_mount: 'Крепление', mod_charge: 'Рукоятка затвора', mod_barrel: 'Ствол', mod_handguard: 'Цевьё',
+  mod_scope: 'Прицел', mod_tactical: 'Тактическое устройство', mod_foregrip: 'Передняя рукоятка', mod_bipod: 'Сошки',
+  mod_nvg: 'Ночное видение', mod_flashlight: 'Фонарь', mod_equipment: 'Оборудование', mod_pistolgrip: 'Пистолетная рукоятка',
+  mod_stock_akms: 'Приклад', mod_hammer: 'Курок', mod_trigger: 'Спусковой крючок', mod_catch: 'Затворная задержка', mod_tactical_2: 'Тактическое устройство',
+};
+function slotName(sl) {
+  const base = String(sl.nameId || '').toLowerCase().replace(/_\d{3}$/, '').replace(/_\d$/, '');
+  return SLOT_RU[base] || SLOT_RU[String(sl.nameId || '').toLowerCase()] || sl.name || sl.nameId || 'Слот';
+}
+const MOD_TYPES = new Set(['ItemPropertiesWeaponMod', 'ItemPropertiesScope', 'ItemPropertiesMagazine', 'ItemPropertiesBarrel']);
+const r3 = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : 0);
+
+function buildBuilder(items) {
+  const all = items.items || {};
+  const cats = items.itemCategories || {};
+  const slotsOf = (p) => (p && Array.isArray(p.slots) ? p.slots : []).map((sl) => ({
+    id: sl.id, n: slotName(sl), req: !!sl.required,
+    items: ((sl.filters && sl.filters.allowedItems) || []).filter((id) => all[id]),
+  })).filter((sl) => sl.items.length);
+  const weapons = {}, mods = {}, presets = {};
+  for (const it of Object.values(all)) {
+    const p = it.properties;
+    if (!p) continue;
+    if (p.propertiesType === 'ItemPropertiesWeapon') {
+      const cat = (it.categories || []).map((c) => cats[c]).find((c) => c && c.normalizedName && !['weapon', 'item', 'compound-item'].includes(c.normalizedName));
+      weapons[it.id] = {
+        cal: p.caliber || '', ergo: r3(p.ergonomics), rv: r3(p.recoilVertical), rh: r3(p.recoilHorizontal), rate: p.fireRate || 0,
+        modes: p.fireModes || [], wt: r3(it.weight), slots: slotsOf(p), presets: (p.presets || []).filter((id) => all[id]), def: p.defaultPreset || null,
+        cat: cat ? cat.normalizedName : 'other', catName: cat ? cat.name : '',
+      };
+    } else if (MOD_TYPES.has(p.propertiesType)) {
+      const m = { ergo: r3(p.ergonomics), rec: r3(p.recoilModifier), acc: r3(p.accuracyModifier), wt: r3(it.weight), slots: slotsOf(p) };
+      if (it.conflictingItems && it.conflictingItems.length) m.conf = it.conflictingItems;
+      if (p.capacity) m.cap = p.capacity;
+      if (p.zoomLevels && p.zoomLevels.length) m.zoom = [...new Set(p.zoomLevels.flat())].filter((z) => z > 1);
+      if (p.propertiesType === 'ItemPropertiesScope') m.sight = 1;
+      if (!m.slots.length) delete m.slots;
+      mods[it.id] = m;
+    } else if (p.propertiesType === 'ItemPropertiesPreset' && p.baseItem) {
+      presets[it.id] = {
+        base: p.baseItem, def: !!p.default, ergo: r3(p.ergonomics), rv: r3(p.recoilVertical), rh: r3(p.recoilHorizontal),
+        parts: (it.containsItems || []).map((c) => (c && (c.item && (c.item.id || c.item)))).filter((id) => id && id !== p.baseItem && all[id]),
+      };
+    }
+  }
+  return { weapons, mods, presets };
+}
+
+module.exports = { DataManager, translate, buildBundle, buildBuilder };

@@ -40,7 +40,7 @@ assert.strictEqual(events[5].location, 'bigmap');
 
 const b = require('./fixture').bundle();
 assert(b.maps['56f40101d2720b2a4d8b45d6'].cfg, 'у Таможни должна быть схема');
-assert.strictEqual(Object.keys(b.items).length, 7);
+assert.strictEqual(Object.keys(b.items).length, 22);
 console.log('Все проверки пройдены');
 
 // Дочитывание логов по кусочкам (JSON-блок может прийти не целиком) и скриншоты
@@ -101,3 +101,6 @@ console.log('Все проверки пройдены');
   assert(newer('v1.1.0', '1.0.9') && !newer('1.0.0', '1.0.0') && newer('2.0.0', '1.9.9'));
   console.log('Проверка кэша и потока данных пройдена');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+require('./builder.test');
+require('./squad.test');
