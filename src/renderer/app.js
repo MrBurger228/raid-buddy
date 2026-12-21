@@ -870,7 +870,8 @@ function viewOverview() {
         <h3>Состояние</h3>
         <div class="list small">
           <div><span class="dot ${st.logsFound ? 'good' : 'bad'}"></span> Логи игры: ${st.logsFound ? esc(st.logsPath) : 'не найдены (укажите папку в настройках, если игра уже установлена)'}</div>
-          <div><span class="dot ${st.shotsFound ? 'good' : 'warn'}"></span> Папка скриншотов: ${esc(st.screenshotsPath || '')}${st.shotsFound ? '' : ' (появится после первого скриншота)'}</div>
+          <div><span class="dot ${st.shotsFound ? 'good' : 'warn'}"></span> Папка скриншотов: ${esc(st.screenshotsPath || '')}${st.shotsFound ? '' : st.shotsCustom ? ' (такой папки нет)' : ' (игра создаст её после первого скриншота)'}
+            ${S.remote ? '' : `<button class="small ghost inline-btn" data-act="pick" data-v="screenshotsPath">${ic('folder-open', 'sm')} ${st.shotsFound ? 'Изменить' : 'Указать папку'}</button>`}</div>
           <div>Активных квестов: <b>${act}</b> · Каппа-квестов выполнено: <b>${kappaDone}/${kappaTasks.length}</b> · Предметов «Коллекционера»: <b>${colGot}/${colItems}</b></div>
         </div>
         <div class="bar" style="margin-top:8px" title="Прогресс квестов Каппы"><div style="width:${kappaTasks.length ? (kappaDone / kappaTasks.length * 100) : 0}%"></div></div>
@@ -1517,12 +1518,24 @@ function viewSettings() {
       <label class="row"><input type="checkbox" data-set="autoStart" ${s.autoStart ? 'checked' : ''}> Запускать вместе с Windows</label>
       <label class="row"><input type="checkbox" data-set="startMinimized" ${s.startMinimized ? 'checked' : ''}> При автозапуске сразу сворачивать в трей</label>
     </div>
-    <h3 style="margin-top:16px">Папки</h3>
-    <div class="list small">
-      <div>Логи: <b>${esc(st.logsPath || 'не найдены')}</b></div>
-      <div class="row"><input data-set="logsPath" placeholder="Авто (из реестра)" value="${esc(s.logsPath)}" class="grow"><button class="small" data-act="pick" data-v="logsPath">Выбрать…</button></div>
-      <div>Скриншоты: <b>${esc(st.screenshotsPath || '')}</b></div>
-      <div class="row"><input data-set="screenshotsPath" placeholder="Авто (Документы\\Escape from Tarkov\\Screenshots)" value="${esc(s.screenshotsPath)}" class="grow"><button class="small" data-act="pick" data-v="screenshotsPath">Выбрать…</button></div>
+    <h3 style="margin-top:16px" id="folders">Папки</h3>
+    <div class="list small folders">
+      <div class="folder-box">
+        <div class="folder-head">${ic('image', 'sm')} <b>Скриншоты</b> <span class="muted">— по ним ставится ваша точка на карте</span></div>
+        <div class="folder-now"><span class="dot ${st.shotsFound ? 'good' : 'warn'}"></span> ${st.shotsCustom ? 'Своя папка' : 'Авто'}: <b>${esc(st.screenshotsPath || '')}</b>${st.shotsFound ? '' : st.shotsCustom ? ' <span class="warn-text">— такой папки нет</span>' : ' <span class="muted">— пока не создана</span>'}</div>
+        <div class="row"><input data-set="screenshotsPath" placeholder="Авто: Документы\\Escape from Tarkov\\Screenshots" value="${esc(s.screenshotsPath)}" class="grow" spellcheck="false">
+          <button class="small" data-act="pick" data-v="screenshotsPath">${ic('folder-open', 'sm')} Выбрать…</button>
+          ${s.screenshotsPath ? `<button class="small ghost" data-act="folderAuto" data-v="screenshotsPath" title="Снова искать папку автоматически">Авто</button>` : ''}</div>
+        <div class="muted">Игра создаёт эту папку только после <b>первого скриншота</b> (<kbd>PrtScn</kbd> в рейде) — до этого её в «Документах» нет, и это нормально. Если «Документы» перенесены в OneDrive или на другой диск, Raid Buddy ищет и там. Не находит — нажмите «Выбрать…» или вставьте путь в поле и нажмите Enter. Можно выбрать и саму папку «Escape from Tarkov»: «Screenshots» внутри подставится сама.</div>
+      </div>
+      <div class="folder-box">
+        <div class="folder-head">${ic('file-text', 'sm')} <b>Логи игры</b> <span class="muted">— по ним видно карту и взятые квесты</span></div>
+        <div class="folder-now"><span class="dot ${st.logsFound ? 'good' : 'bad'}"></span> ${s.logsPath ? 'Своя папка' : 'Авто'}: <b>${esc(st.logsPath || 'не найдены')}</b></div>
+        <div class="row"><input data-set="logsPath" placeholder="Авто: из реестра Windows" value="${esc(s.logsPath)}" class="grow" spellcheck="false">
+          <button class="small" data-act="pick" data-v="logsPath">${ic('folder-open', 'sm')} Выбрать…</button>
+          ${s.logsPath ? `<button class="small ghost" data-act="folderAuto" data-v="logsPath" title="Снова искать папку автоматически">Авто</button>` : ''}</div>
+        <div class="muted">Обычно это папка игры, например <code>C:\\Battlestate Games\\EFT\\Logs</code>. Можно выбрать саму папку игры — «Logs» найдётся внутри.</div>
+      </div>
     </div>
     <h3 style="margin-top:16px">Горячие клавиши</h3>
     <div class="list small">
@@ -1648,7 +1661,9 @@ function renderWizard() {
         <div class="n">3</div><div>Через секунду на карте появится ваша точка со стрелкой взгляда и выберется нужный этаж. На телефоне — тоже.</div>
       </div>
       <div class="hint neutral">${ic('keyboard')}<div>Совет: в игре <b>Настройки → Управление → «Скриншот»</b> можно назначить на боковую кнопку мыши.</div></div>
-      <label class="row" style="margin-top:12px"><input type="checkbox" data-set="posSound" ${s.posSound !== false ? 'checked' : ''}> Короткий звук, когда позиция получена (слышно прямо в игре)</label>
+      <div class="small folder-now" style="margin-top:12px"><span class="dot ${(S.status || {}).shotsFound ? 'good' : 'warn'}"></span> Скриншоты ищу в: <b>${esc((S.status || {}).screenshotsPath || '')}</b>${(S.status || {}).shotsFound ? '' : ' <span class="muted">(игра создаст папку после первого скриншота)</span>'}
+        <button class="small ghost inline-btn" data-act="pick" data-v="screenshotsPath">${ic('folder-open', 'sm')} Другая папка…</button></div>
+      <label class="row" style="margin-top:8px"><input type="checkbox" data-set="posSound" ${s.posSound !== false ? 'checked' : ''}> Короткий звук, когда позиция получена (слышно прямо в игре)</label>
       <label class="row"><input type="checkbox" data-set="deleteScreenshots" ${s.deleteScreenshots ? 'checked' : ''}> Удалять эти скриншоты, чтобы не копились</label>`,
     () => `<h2>Карта на телефоне</h2>
       <p class="muted">Удобно держать телефон рядом с клавиатурой: нажали PrtScn — и видите себя на карте, не сворачивая игру.</p>
@@ -1837,7 +1852,20 @@ document.addEventListener('click', (e) => {
     wizOpen: () => { wiz.open = true; wiz.step = 0; renderWizard(); },
     appChangePc: () => { location.href = 'http://localhost/?change=1'; },
     toggleSide: () => { ui.map.side = !ui.map.side; $('#mapside').classList.toggle('hidden', !ui.map.side); MapView.invalidate(); },
-    pick: async () => { const r = await api('/api/action', { type: 'pickFolder' }); if (r.path) { await setSettings({ [v]: r.path }); render(); } },
+    pick: async () => {
+      const r = await api('/api/action', { type: 'pickFolder', what: v });
+      if (!r.path) return;
+      await setSettings({ [v]: r.path });
+      S.status = await api('/api/state').then((x) => x.status).catch(() => S.status);
+      if ($('#wizard')) renderWizard(); else render();
+      if (v === 'screenshotsPath') toast(r.tarkovShots ? `Папка выбрана. Скриншотов Таркова в ней: ${r.tarkovShots}` : 'Папка выбрана. Нажмите PrtScn в рейде — точка появится на карте', 'folder-open', 3500);
+      else toast('Папка выбрана', 'check', 1600);
+    },
+    folderAuto: async () => {
+      await setSettings({ [v]: '' });
+      S.status = await api('/api/state').then((x) => x.status).catch(() => S.status);
+      render(); toast('Папка снова ищется автоматически', 'check', 1800);
+    },
     refresh: async () => { toast('Обновляю данные…'); await api('/api/refresh', {}); },
     resetProgress: () => {
       if (el.dataset.confirm !== '1') { el.dataset.confirm = '1'; el.textContent = 'Точно сбросить? Нажмите ещё раз'; return; }
@@ -1871,6 +1899,7 @@ document.addEventListener('change', (e) => {
   let val = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
   setSettings({ [k]: val }).then(() => {
     if (['gameMode', 'theme', 'phoneAccess', 'faction'].includes(k)) { buildNeed(); render(); }
+    if (k === 'screenshotsPath' || k === 'logsPath') api('/api/state').then((x) => { S.status = x.status; Object.assign(S.settings, x.settings); render(); }).catch(() => {});
     if ($('#wizard')) renderWizard(); else toast('Сохранено', 'check', 1400);
   });
 });
@@ -1928,7 +1957,9 @@ function connectEvents() {
     if (e.data === JSON.stringify(S.status)) return; // ничего не поменялось — не перерисовываем
     S.status = JSON.parse(e.data);
     if (QUICK) return;
-    if (view === 'overview') render(); else renderTop();
+    if (view === 'overview') render();
+    else if (view === 'settings' && !(document.activeElement && document.activeElement.matches('input, select'))) render();
+    else renderTop();
   });
   es.addEventListener('settings', (e) => { Object.assign(S.settings, JSON.parse(e.data).settings); applyTheme(); });
   es.addEventListener('mode', async () => {

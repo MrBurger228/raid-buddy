@@ -142,6 +142,49 @@ function logFilesIn(folder) {
   } catch { return []; }
 }
 
+const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+
+// Путь, который ввёл или вставил пользователь: без кавычек («Копировать как путь» в Проводнике
+// добавляет их), без лишних пробелов и слэша в конце, с раскрытыми %USERPROFILE% и т.п.
+function cleanFolderPath(p) {
+  let s = String(p || '').trim().replace(/^["']+|["']+$/g, '').trim();
+  s = s.replace(/%([^%]+)%/g, (m, name) => process.env[name] || m);
+  if (s.length > 3) s = s.replace(/[\\/]+$/, '');
+  return s;
+}
+
+// Если выбрали папку «Escape from Tarkov» (а не «Screenshots» внутри неё) — берём вложенную.
+function normalizeScreenshotsPath(p) {
+  const s = cleanFolderPath(p);
+  if (!s) return '';
+  const inner = path.join(s, 'Screenshots');
+  if (!/screenshots$/i.test(s) && isDir(inner)) return inner;
+  return s;
+}
+
+// Где игра может хранить скриншоты: «Документы» Windows (их часто переносит OneDrive или
+// на другой диск), обычная папка профиля. Первая существующая, иначе стандартная.
+function screenshotsCandidates(documentsPath) {
+  const home = process.env.USERPROFILE || process.env.HOME || '';
+  const docs = [documentsPath];
+  for (const od of [process.env.OneDrive, process.env.OneDriveConsumer, home && path.join(home, 'OneDrive')]) {
+    if (od) docs.push(path.join(od, 'Documents'), path.join(od, 'Документы'));
+  }
+  if (home) docs.push(path.join(home, 'Documents'));
+  return [...new Set(docs.filter(Boolean).map((d) => path.join(d, 'Escape from Tarkov', 'Screenshots')))];
+}
+
+// Если выбрали папку игры, а не «Logs» внутри неё — берём вложенную.
+function normalizeLogsPath(p) {
+  const s = cleanFolderPath(p);
+  if (!s || /logs$/i.test(s)) return s;
+  return [path.join(s, 'Logs'), path.join(s, 'build', 'Logs')].find(isDir) || s;
+}
+
+function countTarkovShots(folder) {
+  try { return fs.readdirSync(folder).filter((n) => SCREENSHOT_RE.test(n)).length; } catch { return 0; }
+}
+
 class GameWatcher extends EventEmitter {
   constructor({ getSettings, documentsPath, log = console.log }) {
     super();
@@ -169,8 +212,11 @@ class GameWatcher extends EventEmitter {
 
   async resolvePaths() {
     const s = this.getSettings();
-    const logsPath = s.logsPath && fs.existsSync(s.logsPath) ? s.logsPath : await findLogsFolder();
-    const shots = s.screenshotsPath || path.join(this.documentsPath, 'Escape from Tarkov', 'Screenshots');
+    const customLogs = normalizeLogsPath(s.logsPath);
+    const logsPath = customLogs && isDir(customLogs) ? customLogs : await findLogsFolder();
+    const custom = normalizeScreenshotsPath(s.screenshotsPath);
+    const auto = screenshotsCandidates(this.documentsPath);
+    const shots = custom || auto.find(isDir) || auto[0];
     if (logsPath !== this.logsPath) {
       this.logsPath = logsPath;
       if (logsPath) this.log(`Логи игры: ${logsPath}`);
@@ -182,7 +228,8 @@ class GameWatcher extends EventEmitter {
     this.status = {
       ...this.status,
       logsPath: this.logsPath, screenshotsPath: this.screenshotsPath,
-      logsFound: !!this.logsPath, shotsFound: fs.existsSync(this.screenshotsPath),
+      logsFound: !!this.logsPath, shotsFound: isDir(this.screenshotsPath),
+      shotsCustom: !!custom,
     };
     this.emit('status', this.status);
   }
@@ -281,4 +328,4 @@ class GameWatcher extends EventEmitter {
   }
 }
 
-module.exports = { GameWatcher, parseScreenshotName, parseLogEntries, interpretEntry, quaternionToYaw };
+module.exports = { GameWatcher, cleanFolderPath, normalizeScreenshotsPath, normalizeLogsPath, screenshotsCandidates, countTarkovShots, parseScreenshotName, parseLogEntries, interpretEntry, quaternionToYaw };
