@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const { Store } = require('./store');
 const { DataManager } = require('./data');
-const { GameWatcher } = require('./gamewatch');
+const { GameWatcher, normalizeScreenshotsPath, normalizeLogsPath, countTarkovShots } = require('./gamewatch');
 const { createHandler, listen } = require('./server');
 const { createUpdater } = require('./updater');
 const { Squad, newCode } = require('./squad');
@@ -278,6 +278,8 @@ const ctx = {
     const allowed = ['gameMode', 'autoGameMode', 'playerLevel', 'faction', 'logsPath', 'screenshotsPath', 'deleteScreenshots',
       'phoneAccess', 'hotkeySearch', 'hotkeyShow', 'theme', 'mapStyle', 'autoFloor', 'showTrail', 'lastMapId', 'closeToTray', 'autoStart', 'startMinimized', 'autoUpdate', 'onboarded', 'posSound'];
     for (const k of allowed) if (k in body) store.settings[k] = body[k];
+    if ('screenshotsPath' in body) store.settings.screenshotsPath = normalizeScreenshotsPath(body.screenshotsPath);
+    if ('logsPath' in body) store.settings.logsPath = normalizeLogsPath(body.logsPath);
     store.save();
     if (before.gameMode !== store.settings.gameMode) {
       await ensureBundle(store.mode()).catch(() => {});
@@ -288,7 +290,7 @@ const ctx = {
     if (before.phoneAccess !== store.settings.phoneAccess) {
       if (store.settings.phoneAccess) await startPhoneServer(); else stopPhoneServer();
     }
-    if (before.logsPath !== store.settings.logsPath || before.screenshotsPath !== store.settings.screenshotsPath) watcher.resolvePaths();
+    if (before.logsPath !== store.settings.logsPath || before.screenshotsPath !== store.settings.screenshotsPath) await watcher.resolvePaths();
     broadcast('settings', { settings: { ...store.settings, phoneToken: undefined } });
     return { ok: true, settings: store.settings };
   },
@@ -368,8 +370,16 @@ const ctx = {
   action: async (body) => {
     if (body.type === 'openExternal' && /^https:\/\//.test(body.url)) { shell.openExternal(body.url); return { ok: true }; }
     if (body.type === 'pickFolder') {
-      const r = await dialog.showOpenDialog(mainWin, { properties: ['openDirectory'] });
-      return { path: r.canceled ? null : r.filePaths[0] };
+      const shots = body.what === 'screenshotsPath';
+      const cur = shots ? gameStatus.screenshotsPath : gameStatus.logsPath;
+      const r = await dialog.showOpenDialog(mainWin, {
+        title: shots ? 'Папка скриншотов Escape from Tarkov' : 'Папка логов Escape from Tarkov',
+        defaultPath: cur && fs.existsSync(cur) ? cur : app.getPath('documents'),
+        properties: ['openDirectory'],
+      });
+      if (r.canceled) return { path: null };
+      const picked = shots ? normalizeScreenshotsPath(r.filePaths[0]) : normalizeLogsPath(r.filePaths[0]);
+      return { path: picked, tarkovShots: shots ? countTarkovShots(picked) : undefined };
     }
     if (body.type === 'checkUpdate') { await updater.check(); return { ok: true, update: updater.state() }; }
     if (body.type === 'installUpdate') return { ok: updater.install() };

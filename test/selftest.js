@@ -9,6 +9,27 @@ assert(Math.abs(shot.rotation - 90) < 0.01, 'поворот ' + shot.rotation);
 assert.strictEqual(parseScreenshotName('2026-12-18[14-05] (0).png'), null);
 assert.strictEqual(parseScreenshotName('random.png'), null);
 
+// Папка скриншотов, выбранная вручную
+{
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { normalizeScreenshotsPath, normalizeLogsPath, cleanFolderPath, countTarkovShots, screenshotsCandidates } = require('../src/gamewatch');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-shots-'));
+  const eft = path.join(root, 'Escape from Tarkov');
+  fs.mkdirSync(path.join(eft, 'Screenshots'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'Game', 'build', 'Logs'), { recursive: true });
+  fs.writeFileSync(path.join(eft, 'Screenshots', '2026-12-18[14-05]_172.41, 7.12, 168.77_0.00000, 0.70711, 0.00000, 0.70711_12.34 (0).png'), '');
+  fs.writeFileSync(path.join(eft, 'Screenshots', 'other.png'), '');
+  assert.strictEqual(cleanFolderPath('  "D:\\Games\\Shots\\"  '), 'D:\\Games\\Shots');
+  assert.strictEqual(cleanFolderPath(''), '');
+  assert.strictEqual(normalizeScreenshotsPath(eft), path.join(eft, 'Screenshots'), 'папка игры -> Screenshots внутри');
+  assert.strictEqual(normalizeScreenshotsPath(`"${path.join(eft, 'Screenshots')}"`), path.join(eft, 'Screenshots'));
+  assert.strictEqual(normalizeScreenshotsPath(path.join(root, 'nope')), path.join(root, 'nope'), 'несуществующую оставляем как есть');
+  assert.strictEqual(normalizeLogsPath(path.join(root, 'Game')), path.join(root, 'Game', 'build', 'Logs'));
+  assert.strictEqual(countTarkovShots(path.join(eft, 'Screenshots')), 1);
+  assert(screenshotsCandidates(root)[0] === path.join(root, 'Escape from Tarkov', 'Screenshots'));
+  fs.rmSync(root, { recursive: true, force: true });
+}
+
 const log = [
   '2026-12-18 14:00:01.123 +03:00|0.16.1.0.1|Info|application|Session mode: Pve',
   '2026-12-18 14:01:00.000 +03:00|0.16.1.0.1|Info|application|scene preset path:maps/customs_preset.bundle rcid:customs.ScenesPreset.asset',

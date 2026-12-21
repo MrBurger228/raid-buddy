@@ -27,6 +27,12 @@ const squad = process.env.NOSQUAD ? { active: false, me: 'me', links: 2, linksTo
 };
 settings.squadName = 'MrBurger';
 const raid = { mapId: fx.CUSTOMS, phase: 'raid', startedAt: Date.now() - 5 * 60e3, positions: [] };
+// NOSHOTS=1 — папки скриншотов ещё нет (игра не делала скриншотов или «Документы» в другом месте)
+const devStatus = () => ({
+  logsFound: true, logsPath: settings.logsPath || 'C:\\Battlestate Games\\EFT\\Logs',
+  shotsFound: !!settings.screenshotsPath || !process.env.NOSHOTS, shotsCustom: !!settings.screenshotsPath,
+  screenshotsPath: settings.screenshotsPath || 'C:\\Users\\Player\\Documents\\Escape from Tarkov\\Screenshots',
+});
 const listeners = [];
 const broadcast = (e, d) => listeners.forEach((f) => f(e, d));
 
@@ -43,7 +49,7 @@ const ctx = {
     broadcast('squad', squad);
     return { ok: true, squad };
   },
-  state: () => ({ squad, settings, progress, raid, status: { logsFound: true, logsPath: 'C:/EFT/Logs', shotsFound: true, screenshotsPath: 'C:/Docs/Screens' }, logs: ['тест'], remote: !!process.env.REMOTE }),
+  state: () => ({ squad, settings, progress, raid, status: devStatus(), logs: ['тест'], remote: !!process.env.REMOTE }),
   patchProgress: (b) => { for (const op of b.ops || []) { if (op.value == null || op.value === false) delete progress[op.section][op.key]; else progress[op.section][op.key] = op.value; } return { ok: true, progress }; },
   patchSettings: async (b) => { Object.assign(settings, b); return { ok: true, settings }; },
   refresh: async () => {},
@@ -55,7 +61,7 @@ const ctx = {
   },
   manualPosition: () => ({ ok: true }),
   phoneInfo: async () => ({ enabled: true, urls: ['http://192.168.1.5:7788/?t=test'], qr: await require('qrcode').toDataURL('http://192.168.1.5:7788/?t=test') }),
-  action: async () => ({ ok: true }),
+  action: async (b) => (b.type === 'pickFolder' ? { path: b.what === 'logsPath' ? 'D:\\Games\\EFT\\Logs' : 'D:\\Games\\EFT Screenshots', tarkovShots: 12 } : { ok: true }),
 };
 
 const port = Number(process.argv[2]) || 7799;
