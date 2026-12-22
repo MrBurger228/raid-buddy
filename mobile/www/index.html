@@ -101,32 +101,89 @@ function status(text, kind) {
   el.className = 'status' + (kind === 'bad' ? ' bad' : '');
   el.innerHTML = (kind === 'wait' ? '<span class="spin"></span>' : ic(kind === 'bad' ? 'circle-alert' : 'circle-check')) + '<span>' + text + '</span>';
 }
-async function ping(pc) {
+async function getPing(origin, query, ms) {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 4000);
+  const timer = setTimeout(() => ctl.abort(), ms);
   try {
-    const r = await fetch(pc.origin + '/api/ping?t=' + encodeURIComponent(pc.token), { signal: ctl.signal, cache: 'no-store' });
-    const j = await r.json();
-    if (j.app !== 'raid-buddy') return 'notrb';
-    return j.tokenOk ? 'ok' : 'token';
-  } catch { return 'down'; } finally { clearTimeout(timer); }
+    const r = await fetch(origin + '/api/ping?' + query, { signal: ctl.signal, cache: 'no-store' });
+    return await r.json();
+  } catch { return null; } finally { clearTimeout(timer); }
 }
+async function ping(pc) {
+  const j = await getPing(pc.origin, 't=' + encodeURIComponent(pc.token), 4000);
+  if (!j) return 'down';
+  if (j.app !== 'raid-buddy') return 'notrb';
+  return j.tokenOk ? 'ok' : 'token';
+}
+
+// Роутер мог выдать компьютеру другой адрес. Ищем его среди соседних адресов той же сети.
+// Ключ при этом не рассылаем: каждому отправляем случайную строку, и только наш компьютер вернёт к ней верную подпись.
+async function findMoved(pc) {
+  const u = new URL(pc.origin);
+  const m = /^(\d+\.\d+\.\d+)\.(\d+)$/.exec(u.hostname);
+  if (!m || !pc.token || !window.crypto || !crypto.subtle) return null;
+  const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(pc.token), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const want = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(nonce)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const near = Number(m[2]);
+  const hosts = Array.from({ length: 254 }, (_, i) => i + 1).filter((n) => n !== near).sort((a, b) => Math.abs(a - near) - Math.abs(b - near));
+  let found = null;
+  const worker = async () => {
+    while (!found && hosts.length) {
+      const origin = `http://${m[1]}.${hosts.shift()}:${u.port || 80}`;
+      const j = await getPing(origin, 'c=' + nonce, 1500);
+      if (j && j.app === 'raid-buddy' && j.proof === want) found = { origin, token: pc.token };
+    }
+  };
+  await Promise.all(Array.from({ length: 24 }, worker));
+  return found;
+}
+
+const open_ = (pc) => {
+  localStorage.setItem(KEY, JSON.stringify(pc));
+  location.href = pc.origin + '/?t=' + encodeURIComponent(pc.token) + '#map';
+};
+const ERR = {
+  down: 'Компьютер не отвечает. Проверьте, что Raid Buddy запущен, доступ с телефона включён и оба устройства в одной Wi-Fi сети. Windows может блокировать доступ: разрешите Raid Buddy в брандмауэре для частных сетей.',
+  token: 'Ключ устарел — на компьютере его сменили. Отсканируйте QR-код заново.',
+  notrb: 'По этому адресу отвечает не Raid Buddy.',
+};
 async function connect(pc) {
+  stopAuto();
   if (!pc) { status('Не похоже на адрес Raid Buddy. Отсканируйте QR-код ещё раз.', 'bad'); return; }
   status('Подключаюсь к ' + pc.origin.replace('http://', '') + '…', 'wait');
   const r = await ping(pc);
-  if (r === 'ok') {
-    localStorage.setItem(KEY, JSON.stringify(pc));
-    location.href = pc.origin + '/?t=' + encodeURIComponent(pc.token) + '#map';
-    return;
-  }
-  status({
-    down: 'Компьютер не отвечает. Проверьте, что Raid Buddy запущен, доступ с телефона включён и оба устройства в одной Wi-Fi сети. Windows может блокировать доступ: разрешите Raid Buddy в брандмауэре для частных сетей.',
-    token: 'Ключ устарел — на компьютере его сменили. Отсканируйте QR-код заново.',
-    notrb: 'По этому адресу отвечает не Raid Buddy.',
-  }[r], 'bad');
+  if (r === 'ok') { open_(pc); return; }
+  status(ERR[r], 'bad');
   showSaved();
 }
+
+// Знакомый компьютер: пробуем снова и снова, пока он не ответит, — нажимать ничего не нужно.
+// Так телефон сам подключается, когда Wi-Fi просыпается или когда Raid Buddy запустили позже.
+let autoRun = 0, wake = null;
+function stopAuto() { autoRun++; if (wake) wake(); }
+async function autoConnect(pc) {
+  stopAuto();
+  const run = autoRun;
+  for (let n = 0; run === autoRun; n++) {
+    status('Подключаюсь к ' + pc.origin.replace('http://', '') + '…', 'wait');
+    const r = await ping(pc);
+    if (run !== autoRun) return;
+    if (r === 'ok') { open_(pc); return; }
+    if (r === 'token') { status(ERR.token, 'bad'); return; }
+    if (n % 6 === 1) {
+      status('Компьютер не отвечает. Проверяю, не сменился ли его адрес в сети…', 'wait');
+      const moved = await findMoved(pc);
+      if (run !== autoRun) return;
+      if (moved) { open_(moved); return; }
+    }
+    status('Жду компьютер: ' + ERR.down.replace('Компьютер не отвечает. ', ''), 'wait');
+    await new Promise((res) => { wake = res; setTimeout(res, Math.min(10000, 1500 + n * 1500)); });
+  }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && wake) wake(); });
+window.addEventListener('online', () => { if (wake) wake(); });
 function showSaved() {
   let pc = null;
   try { pc = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { /* пусто */ }
@@ -138,6 +195,7 @@ function showSaved() {
 // ---- сканер QR ----
 let stream = null, raf = 0;
 async function startScan() {
+  stopAuto();
   if (!window.jsQR) { status('Сканер недоступен — введите адрес вручную.', 'bad'); return; }
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
@@ -176,10 +234,10 @@ function stopScan() {
 }
 $('#btnScan').onclick = startScan;
 $('#btnStop').onclick = stopScan;
-$('#btnManual').onclick = () => { $('#manual').classList.toggle('hidden'); $('#addr').focus(); };
+$('#btnManual').onclick = () => { stopAuto(); $('#status').classList.add('hidden'); $('#manual').classList.toggle('hidden'); $('#addr').focus(); };
 $('#btnGo').onclick = () => connect(parse($('#addr').value));
 $('#addr').onkeydown = (e) => { if (e.key === 'Enter') $('#btnGo').click(); };
-$('#btnRetry').onclick = () => connect(showSaved());
+$('#btnRetry').onclick = () => { const pc = showSaved(); if (pc) autoConnect(pc); };
 
 // ---- новая версия приложения ----
 function newer(a, b) {
@@ -199,7 +257,7 @@ fetch('https://api.github.com/repos/MrBurger228/raid-buddy/releases/latest').the
 // ---- старт ----
 const params = new URLSearchParams(location.search);
 const saved = showSaved();
-if (saved && !params.has('change')) connect(saved);
+if (saved && !params.has('change')) autoConnect(saved);
 </script>
 </body>
 </html>

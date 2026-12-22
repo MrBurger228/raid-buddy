@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const { Store } = require('./store');
 const { DataManager } = require('./data');
-const { GameWatcher, normalizeScreenshotsPath, normalizeLogsPath, countTarkovShots } = require('./gamewatch');
+const { GameWatcher, raidFromEvents, normalizeScreenshotsPath, normalizeLogsPath, countTarkovShots } = require('./gamewatch');
 const { createHandler, listen } = require('./server');
 const { createUpdater } = require('./updater');
 const { Squad, newCode } = require('./squad');
@@ -31,6 +31,7 @@ function broadcast(event, payload) {
   if (squad && ['raid', 'position', 'progress', 'mode'].includes(event)) squad.touch();
 }
 
+const BOOT_ID = require('crypto').randomBytes(6).toString('hex'); // меняется при каждом запуске программы
 const loading = {};     // mode -> Promise
 const raid = { mapId: null, raidId: null, phase: 'menu', startedAt: null, loadingAt: null, endedAt: null };
 let positions = [];     // позиции текущего рейда
@@ -79,8 +80,10 @@ function markPrereqsDone(progress, bundle, taskId, seen = new Set()) {
   }
 }
 
+let logMode = null; // режим, о котором сейчас говорят логи (PvP / PvE): квесты у них раздельные
 function applyTaskEvent(mode, ev) {
   const progress = store.progress[mode];
+  progress.questLog[ev.taskId] = { s: ev.status, t: ev.time };
   progress.tasks[ev.taskId] = ev.status;
   if (ev.status === 'active' || ev.status === 'done') markPrereqsDone(progress, data.bundles[mode], ev.taskId);
   if (ev.time > (progress.logCursor || '')) progress.logCursor = ev.time;
@@ -98,6 +101,7 @@ async function switchMode(mode, reason) {
 function onGameEvent(ev) {
   switch (ev.type) {
     case 'mode':
+      logMode = ev.mode;
       if (store.settings.autoGameMode) switchMode(ev.mode, 'по логам игры');
       break;
     case 'mapLoading': {
@@ -128,15 +132,21 @@ function onGameEvent(ev) {
       raid.phase = 'menu';
       broadcast('raid', raidState());
       break;
+    case 'backToMenu':
+      if (raid.phase !== 'raid') break; // вне рейда эта строка ничего не значит
+      // falls through
     case 'raidEnded':
+      if (raid.phase === 'menu') break;
+      if (ev.raidId && raid.raidId && ev.raidId !== raid.raidId) break; // запоздалое сообщение о прошлом рейде
       raid.phase = 'menu'; raid.endedAt = Date.now();
       log('Рейд закончился');
       broadcast('raid', raidState());
       break;
     case 'task': {
-      applyTaskEvent(store.mode(), ev);
+      const mode = logMode || store.mode();
+      applyTaskEvent(mode, ev);
       store.save();
-      const t = data.bundles[store.mode()] && data.bundles[store.mode()].tasks[ev.taskId];
+      const t = data.bundles[mode] && data.bundles[mode].tasks[ev.taskId];
       const word = { active: 'взят', done: 'выполнен', failed: 'провален' }[ev.status];
       log(`Квест ${word}: ${t ? t.name : ev.taskId}`);
       broadcast('progress', { progress: store.current() });
@@ -144,6 +154,43 @@ function onGameEvent(ev) {
     }
     default:
   }
+}
+
+// Прочитать логи игры с прошлого раза (или заново, если all): какие квесты взяты, сданы, провалены,
+// и что сейчас с рейдом. Возвращает, сколько записей о квестах применено.
+async function syncLogs({ all = false } = {}) {
+  const from = (m) => (all ? store.progress[m].logSince || '' : store.progress[m].logCursor || '');
+  const events = watcher.replayHistory(['regular', 'pve'].map(from).sort()[0]);
+  const session = watcher.lastSession;
+  const cursors = { regular: from('regular'), pve: from('pve') };
+  let mode = store.mode();
+  let applied = 0;
+  for (const ev of events) {
+    if (ev.type === 'mode') { mode = ev.mode; logMode = mode; continue; }
+    if (!data.bundles[mode]) await ensureBundle(mode).catch(() => {});
+    if (ev.time > cursors[mode]) { applyTaskEvent(mode, ev); applied++; }
+  }
+  if (applied) {
+    log(`Из логов игры прочитано записей о квестах: ${applied}`);
+    store.save();
+    broadcast('progress', { progress: store.current() });
+  }
+  // показываем тот режим, в котором играли последним: иначе квесты PvE лежали бы в PvE, а на экране был бы PvP
+  if (logMode && store.settings.autoGameMode) await switchMode(logMode, 'по логам игры');
+  if (!raid.startedAt && !raid.loadingAt) restoreRaid(session);
+  return applied;
+}
+
+// Raid Buddy открыли, когда рейд уже идёт: карту и таймер берём из логов.
+function restoreRaid(events) {
+  const r = raidFromEvents(events);
+  if (r.phase === 'menu') return;
+  const m = mapByNameId(r.nameId) || mapByScene(r.scene);
+  const since = Date.now() - (r.startedAt || r.loadingAt || 0);
+  if (!m || since > (r.startedAt ? (m.duration || 40) + 5 : 15) * 60e3) return; // это старый рейд
+  Object.assign(raid, { phase: r.phase, mapId: m.id, raidId: r.raidId, startedAt: r.startedAt, loadingAt: r.loadingAt, endedAt: null });
+  log(`Рейд уже идёт: ${m.name}`);
+  broadcast('raid', raidState());
 }
 
 function raidState() { return { ...raid, positions }; }
@@ -182,7 +229,9 @@ async function startPhoneServer() {
 }
 function stopPhoneServer() {
   if (!phoneServer) return;
-  phoneServer.close(); phoneServer = null;
+  phoneServer.close();
+  phoneServer.closeAllConnections(); // иначе уже открытые телефоны продолжили бы получать события
+  phoneServer = null;
   log('Доступ с телефона выключен');
 }
 
@@ -250,7 +299,8 @@ const ctx = {
     if (remote) delete settings.phoneToken;
     return {
       settings, progress: store.current(), raid: raidState(), status: gameStatus, update: updater ? updater.state() : null, phones,
-      logs: logLines.slice(-60), remote, version: app.getVersion(), squad: squad ? squad.state() : { active: false },
+      logs: logLines.slice(-60), remote, boot: BOOT_ID,
+      dataRev: (data.bundles[store.mode()] || {}).updated || null, version: app.getVersion(), squad: squad ? squad.state() : { active: false },
     };
   },
   patchProgress: (body) => {
@@ -258,7 +308,7 @@ const ctx = {
     const bundle = data.bundles[store.mode()];
     for (const op of body.ops || []) {
       const { section, key, value } = op;
-      if (!['tasks', 'objectives', 'hideout', 'have', 'kappa', 'markers', 'deferred', 'fav', 'builds'].includes(section)) continue;
+      if (!['tasks', 'objectives', 'hideout', 'have', 'kappa', 'markers', 'deferred', 'fav', 'pool', 'builds'].includes(section)) continue;
       if (value === null || value === undefined || value === false || value === 0) delete p[section][key];
       else p[section][key] = value;
       if (section === 'tasks' && (value === 'active' || value === 'done') && op.cascade !== false) {
@@ -267,7 +317,9 @@ const ctx = {
     }
     if (body.reset) {
       const { emptyProgress } = require('./store');
-      store.progress[store.mode()] = emptyProgress();
+      // после сброса старые логи (например, прошлого вайпа) не должны вернуть квесты обратно
+      const now = new Date(Date.now() - new Date().getTimezoneOffset() * 60e3).toISOString().slice(0, 23).replace('T', ' ');
+      store.progress[store.mode()] = { ...emptyProgress(), logCursor: now, logSince: now };
     }
     store.save();
     broadcast('progress', { progress: store.current() });
@@ -381,12 +433,17 @@ const ctx = {
       const picked = shots ? normalizeScreenshotsPath(r.filePaths[0]) : normalizeLogsPath(r.filePaths[0]);
       return { path: picked, tarkovShots: shots ? countTarkovShots(picked) : undefined };
     }
+    if (body.type === 'rescanLogs') {
+      if (!watcher.logsPath) throw new Error('папка логов игры не найдена');
+      return { ok: true, applied: await syncLogs({ all: true }) };
+    }
     if (body.type === 'checkUpdate') { await updater.check(); return { ok: true, update: updater.state() }; }
     if (body.type === 'installUpdate') return { ok: updater.install() };
     if (body.type === 'closeQuick') { if (quickWin) quickWin.hide(); return { ok: true }; }
     if (body.type === 'resetToken') {
       store.settings.phoneToken = require('crypto').randomBytes(9).toString('base64url');
       store.save();
+      if (phoneServer) phoneServer.closeAllConnections(); // телефоны со старым ключом отключаем сразу
       return { ok: true };
     }
     return { ok: false };
@@ -471,24 +528,18 @@ async function boot() {
     } catch (err) { log(`Не удалось обновить цены: ${err.message}`); }
   }, 30 * 60e3);
 
-  ensureBundle(store.mode()).then(async () => {
+  // квесты и текущий рейд — из логов игры, как только папка логов известна (или поменялась)
+  let logsReady = false;
+  // игру перезапустили (например, после вылета) — прошлый рейд точно закончился
+  watcher.on('gameSession', () => { if (raid.phase !== 'menu') onGameEvent({ type: 'raidEnded' }); });
+  const readLogs = () => syncLogs().catch((err) => log(`Не удалось прочитать логи игры: ${err.message}`));
+  watcher.on('logsPath', () => { if (logsReady) readLogs(); });
+  ensureBundle(store.mode()).catch(() => {}).then(async () => {
+    await watcher.resolvePaths();
+    logsReady = true;
+    await readLogs();
     await watcher.start();
-    // восстановить статусы квестов по старым логам
-    const cursor = ['regular', 'pve'].map((m) => store.progress[m].logCursor || '').sort()[0];
-    const events = watcher.replayHistory(cursor);
-    let mode = store.mode();
-    let applied = 0;
-    for (const ev of events) {
-      if (ev.type === 'mode') { mode = ev.mode; continue; }
-      if (!data.bundles[mode]) await ensureBundle(mode).catch(() => {});
-      if (ev.time > (store.progress[mode].logCursor || '')) { applyTaskEvent(mode, ev); applied++; }
-    }
-    if (applied) {
-      log(`Из логов игры восстановлено событий по квестам: ${applied}`);
-      store.save();
-      broadcast('progress', { progress: store.current() });
-    }
-  }).catch(() => watcher.start());
+  });
 }
 
 function showMain() { if (mainWin) { mainWin.show(); if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); } }

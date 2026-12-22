@@ -125,3 +125,4 @@ console.log('Все проверки пройдены');
 
 require('./builder.test');
 require('./squad.test');
+require('./loot.test');

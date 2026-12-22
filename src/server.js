@@ -3,6 +3,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const crypto = require('crypto');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -44,7 +45,9 @@ function createHandler(ctx, { requireToken }) {
     const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
     for (const res of clients) res.write(msg);
   });
-  setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 20000).unref();
+  // «Пульс» — настоящее событие, а не комментарий: по нему телефон понимает, что связь жива.
+  // Нет пульса дольше обычного (экран гас, Wi-Fi засыпал) — телефон сам переподключается.
+  setInterval(() => { for (const res of clients) res.write('event: ping\ndata: {}\n\n'); }, 8000).unref();
 
   function send(req, res, code, body, type = 'application/json; charset=utf-8', extraHeaders = {}) {
     let buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
@@ -77,7 +80,10 @@ function createHandler(ctx, { requireToken }) {
     // Проверка связи для приложения на телефоне: доступна без ключа, но о ключе говорит только «подходит / нет».
     if (p === '/api/ping') {
       const t = url.searchParams.get('t');
-      return send(req, res, 200, { app: 'raid-buddy', version: ctx.version, tokenOk: !requireToken || t === ctx.settings().phoneToken },
+      // c — случайная строка от телефона: ответ доказывает, что это тот самый компьютер, а ключ по сети не передаётся.
+      const c = url.searchParams.get('c');
+      const proof = c && /^[\w-]{8,64}$/.test(c) ? crypto.createHmac('sha256', ctx.settings().phoneToken).update(c).digest('hex') : undefined;
+      return send(req, res, 200, { app: 'raid-buddy', version: ctx.version, tokenOk: !requireToken || t === ctx.settings().phoneToken, proof },
         undefined, { 'Access-Control-Allow-Origin': '*' });
     }
     // Защита от чужих сайтов в браузере: они не должны управлять Raid Buddy через localhost.
@@ -122,10 +128,19 @@ function createHandler(ctx, { requireToken }) {
       if (p === '/api/state') return send(req, res, 200, ctx.state({ remote: requireToken }));
       if (p === '/api/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
-        res.write(`event: hello\ndata: {}\n\n`);
+        res.write(`retry: 2000\nevent: hello\ndata: {}\n\n`);
+        // телефон мог пропасть без прощания: пусть система сама обнаружит оборванное соединение
+        req.socket.setKeepAlive(true, 15000);
+        req.socket.setNoDelay(true);
         clients.add(res);
         if (requireToken && ctx.phoneClients) ctx.phoneClients(+1);
-        req.on('close', () => { clients.delete(res); if (requireToken && ctx.phoneClients) ctx.phoneClients(-1); });
+        let open = true;
+        const drop = () => {
+          if (!open) return;
+          open = false; clients.delete(res);
+          if (requireToken && ctx.phoneClients) ctx.phoneClients(-1);
+        };
+        req.on('close', drop); res.on('close', drop); res.on('error', drop);
         return;
       }
       if (p === '/api/progress' && req.method === 'POST') {

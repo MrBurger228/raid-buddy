@@ -8,14 +8,15 @@ let S = null;          // состояние: settings, progress, raid, status, 
 let NEED = null;       // индекс «что для чего нужно»
 let view = 'overview';
 const ui = {
-  quests: { status: 'active', trader: '', map: '', kappa: false, q: '', open: {} },
+  quests: { status: 'active', trader: '', map: '', kappa: false, q: '', open: {}, undo: {} },
   items: { q: '', sel: null, tab: 'search' },
   keys: { tab: 'need', q: '' },
   tiers: { cat: 'all' },
   needed: { scope: 'all', fir: false, q: '', hideDone: true },
   ammo: { caliber: '', sort: 'pen' },
   overview: { map: null },
-  map: { mapId: null, layers: null, floor: null, side: window.innerWidth > 760, follow: true, focus: null, q: '' },
+  map: { mapId: null, layers: null, floor: null, side: window.innerWidth > 760, tab: 'loot', follow: true, focus: null, q: '', views: {} },
+  loot: { q: '', loose: true, cont: true, all: false, route: false, count: 8, on: true, done: {}, raidId: null },
   quick: { q: '' },
 };
 
@@ -34,12 +35,22 @@ function toast(msg, icon = 'info', ms = 2800) {
   const t = $('#toast'); t.innerHTML = ic(icon) + '<span>' + esc(msg) + '</span>'; t.classList.add('show');
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), ms);
 }
-async function api(path, body) {
-  const res = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
-  return res.json();
+// ms — сколько ждать ответа. После сна телефона старое соединение может «висеть» вечно, поэтому без предела нельзя.
+async function api(path, body, ms = 0) {
+  const ctl = ms ? new AbortController() : null;
+  const timer = ms && setTimeout(() => ctl.abort(), ms);
+  try {
+    const opt = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
+    if (ctl) opt.signal = ctl.signal;
+    const res = await fetch(path, opt);
+    if (!res.ok) throw Object.assign(new Error((await res.json().catch(() => ({}))).error || res.statusText), { status: res.status });
+    return await res.json();
+  } finally { clearTimeout(timer); }
 }
-const setProgress = (ops) => api('/api/progress', { ops }).then((r) => { S.progress = r.progress; onProgress(); });
+const setProgress = (ops) => api('/api/progress', { ops }, 10000).then((r) => { S.progress = r.progress; onProgress(); }, (e) => {
+  toast('Отметка не сохранилась: нет связи с компьютером', 'wifi-off', 3500);
+  throw e;
+});
 const setSettings = (patch) => api('/api/settings', patch).then((r) => { if (r.settings) Object.assign(S.settings, r.settings); applyTheme(); });
 const openUrl = (url) => {
   if (S && !S.remote) api('/api/action', { type: 'openExternal', url }); else window.open(url, '_blank');
@@ -162,9 +173,9 @@ function buildNeed() {
 
 // ---------- карта: дерево отрисовки ----------
 const MapView = (() => {
-  let map = null, mapId = null, cfg = null, svgEl = null, baseTiles = null, floorTiles = null;
-  let groups = {}, playerMarker = null, markersMeta = [], canvas = null, squadMeta = [];
-  let counts = {}, sidx = [], contLayers = [], ruler = null;
+  let map = null, mapId = null, cfg = null, schema = null, baseTiles = null, floorTiles = null;
+  let groups = {}, playerMarker = null, markersMeta = [], canvas = null, squadMeta = [], dots = [];
+  let counts = {}, sidx = [], contLayers = [], ruler = null, finder = null;
   // [ключ, название, цвет, включён по умолчанию, раздел]
   const LAYERS = [
     ['pmc', 'Выходы ЧВК', '#7fc06b', true, 'main'], ['scav', 'Выходы Дикого', '#e3c94f', true, 'main'], ['shared', 'Общие / совместные', '#b58be0', true, 'main'],
@@ -175,6 +186,8 @@ const MapView = (() => {
     ['keys', 'Запертые двери (ключи)', '#c9c9c9', false, 'doors'], ['switches', 'Рубильники и кнопки', '#f2a541', false, 'doors'],
     ['l_valuables', 'Ценности', '#f0c75e', false, 'loot'], ['l_tech', 'Техника и электроника', '#6fc3ff', false, 'loot'], ['l_keys', 'Ключи и карты доступа', '#e7e2c4', false, 'loot'],
     ['l_meds', 'Медицина и стимуляторы', '#ff7b7b', false, 'loot'], ['l_bpdocs', 'Документы', '#9fd0a0', false, 'loot'],
+    ['l_weapons', 'Оружие и модули', '#e58a5a', false, 'loot'], ['l_ammo', 'Патроны и гранаты', '#d8b45a', false, 'loot'],
+    ['l_gear', 'Броня и снаряжение', '#8fb7a0', false, 'loot'], ['l_food', 'Еда и вода', '#8fd16a', false, 'loot'],
     ['l_flyer', 'Плакаты и фигурки', '#d79bff', false, 'loot'], ['l_other', 'Прочий лут', '#a9a68f', false, 'loot'],
   ];
   const SECTIONS = [['main', 'Основное'], ['danger', 'Опасности'], ['doors', 'Двери и рубильники'], ['loot', 'Лут на полу (где может лежать)'], ['cont', 'Контейнеры']];
@@ -182,19 +195,25 @@ const MapView = (() => {
   const LAYER_IC = { squad: 'users', pmc: 'door-open', scav: 'door-open', shared: 'door-open', transits: 'arrow-left-right', quests: 'target', bosses: 'skull',
     keys: 'key-round', hazards: 'triangle-alert', labels: 'info', custom: 'star', trail: 'footprints', spawns: 'user', stationary: 'crosshair',
     snipers: 'crosshair', switches: 'zap', l_valuables: 'gem', l_tech: 'cpu', l_keys: 'key-round', l_meds: 'pill', l_bpdocs: 'file-text',
-    l_flyer: 'image', l_other: 'package' };
-  const LOOT_LAYER = { valuables: 'l_valuables', tech: 'l_tech', keys: 'l_keys', meds: 'l_meds', injectors: 'l_meds', bpdocs: 'l_bpdocs', flyer: 'l_flyer' };
+    l_weapons: 'swords', l_ammo: 'ammo', l_gear: 'shield', l_food: 'utensils', l_flyer: 'image', l_other: 'package' };
+  const LOOT_LAYER = { valuables: 'l_valuables', tech: 'l_tech', keys: 'l_keys', meds: 'l_meds', injectors: 'l_meds', bpdocs: 'l_bpdocs', flyer: 'l_flyer',
+    weapons: 'l_weapons', mods: 'l_weapons', ammo: 'l_ammo', food: 'l_food', plates: 'l_gear', rigs: 'l_gear', armor: 'l_gear', helmets: 'l_gear',
+    headphones: 'l_gear', backpacks: 'l_gear', containers: 'l_gear' };
+  // У каждого вида контейнера свой значок и цвет.
+  const CONT_LOOK = {
+    safe: ['vault', '#f0c75e'], 'bank-safe': ['landmark', '#f0c75e'], 'cash-register': ['banknote', '#dcc06a'], 'bank-cash-register': ['banknote', '#dcc06a'],
+    'weapon-box': ['crosshair', '#e0705a'], 'grenade-box': ['bomb', '#e0534a'], 'wooden-ammo-box': ['ammo', '#d8a04a'],
+    medbag: ['briefcase-medical', '#ff7b7b'], medcase: ['cross', '#ff9a9a'], 'medical-supply-crate': ['syringe', '#ff6f8f'],
+    'pc-block': ['pc-case', '#6fc3ff'], 'technical-supply-crate': ['drill', '#7fa8ff'], toolbox: ['toolbox', '#f08a4b'],
+    jacket: ['shirt', '#b9a5e6'], drawer: ['archive', '#c9a27a'], 'duffle-bag': ['briefcase', '#9cc27a'], 'plastic-suitcase': ['luggage', '#8fd0c8'],
+    'wooden-crate': ['box', '#b08a5e'], 'ration-supply-crate': ['utensils', '#8fd16a'], 'ground-cache': ['shovel', '#7fc06b'],
+    'buried-barrel-cache': ['barrel', '#62b38a'], 'dead-scav': ['ghost', '#b7b7a4'], 'civilian-body': ['ghost', '#a4b1b7'], 'pmc-body': ['ghost', '#93b57c'],
+    'scav-body': ['ghost', '#b7b7a4'], 'lab-technician-body': ['ghost', '#d5d9e6'], 'shturmans-stash': ['gem', '#f0c75e'],
+  };
+  const contLook = (cid) => CONT_LOOK[(B.containerKinds || {})[cid]] || ['box', '#b08a5e'];
   const allLayers = () => LAYERS.concat(contLayers);
-  const layerIc = (k) => LAYER_IC[k] || (k.startsWith('c_') ? 'box' : 'circle');
-  function contColor(name) {
-    const n = (name || '').toLowerCase();
-    if (/сейф|касс|safe|register/.test(n)) return '#f0c75e';
-    if (/оруж|weapon|grenade|гранат|ammo|патрон/.test(n)) return '#e0534a';
-    if (/мед|аптеч|med/.test(n)) return '#ff7b7b';
-    if (/пк|компьют|pc|server|сервер/.test(n)) return '#6fc3ff';
-    if (/тайник|схрон|stash|бочк|buried/.test(n)) return '#7fc06b';
-    return '#b08a5e';
-  }
+  const layerIc = (k) => LAYER_IC[k] || (k.startsWith('c_') ? contLook(k.slice(2))[0] : 'circle');
+  const layerSw = (k, color) => `<span class="sw ${k.startsWith('c_') ? 'sq' : ''}" style="background:${color}">${ic(layerIc(k))}</span>`;
   function layersState() {
     if (!ui.map.layers) {
       let saved = null;
@@ -257,6 +276,120 @@ const MapView = (() => {
     return null;
   }
 
+  // ---- мелкие значки: рисуются на одном canvas, поэтому тысячи точек не тормозят ----
+  // Контуры значков (те же SVG, что в интерфейсе) превращаем в Path2D один раз.
+  const glyphs = {};
+  function glyph(name) {
+    if (glyphs[name]) return glyphs[name];
+    const path = new Path2D();
+    const svg = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg">${ICONS[name] || ICONS.package}</svg>`, 'image/svg+xml').documentElement;
+    const n = (el, a) => Number(el.getAttribute(a)) || 0;
+    for (const el of svg.children) {
+      if (el.tagName === 'path') path.addPath(new Path2D(el.getAttribute('d')));
+      else if (el.tagName === 'circle') { const p = new Path2D(); p.arc(n(el, 'cx'), n(el, 'cy'), n(el, 'r'), 0, 7); path.addPath(p); }
+      else if (el.tagName === 'line') { const p = new Path2D(); p.moveTo(n(el, 'x1'), n(el, 'y1')); p.lineTo(n(el, 'x2'), n(el, 'y2')); path.addPath(p); }
+      else if (el.tagName === 'rect') { const p = new Path2D(); roundRect(p, n(el, 'x'), n(el, 'y'), n(el, 'width'), n(el, 'height'), n(el, 'rx')); path.addPath(p); }
+      else if (el.tagName === 'polyline') { const p = new Path2D(); (el.getAttribute('points') || '').trim().split(/\s+/).forEach((c, i) => { const [x, y] = c.split(',').map(Number); if (i) p.lineTo(x, y); else p.moveTo(x, y); }); path.addPath(p); }
+    }
+    return (glyphs[name] = path);
+  }
+  function roundRect(p, x, y, w, h, r) {
+    p.moveTo(x + r, y); p.arcTo(x + w, y, x + w, y + h, r); p.arcTo(x + w, y + h, x, y + h, r); p.arcTo(x, y + h, x, y, r); p.arcTo(x, y, x + w, y, r); p.closePath();
+  }
+  // Готовая картинка значка. Круг — лежит на полу, скруглённый квадрат — контейнер.
+  const sprites = {};
+  function sprite(name, color, size, square = false, badge = 0) {
+    const key = [name, color, size, square, badge].join('|');
+    if (sprites[key]) return sprites[key];
+    const k = Math.max(2, Math.ceil(window.devicePixelRatio || 1)), full = size + (badge ? 14 : 4);
+    const c = document.createElement('canvas');
+    c.width = c.height = full * k;
+    const g = c.getContext('2d');
+    g.scale(k, k); g.translate(full / 2, full / 2);
+    const body = new Path2D(), r = size / 2 - 1;
+    if (square) roundRect(body, -r, -r, r * 2, r * 2, size * 0.26); else body.arc(0, 0, r, 0, 7);
+    g.fillStyle = color; g.strokeStyle = 'rgba(8,10,8,.9)'; g.lineWidth = 3; g.stroke(body); g.fill(body);
+    g.save();
+    const z = size * 0.6 / 24; g.scale(z, z); g.translate(-12, -12);
+    g.strokeStyle = '#0d0e0b'; g.lineWidth = 2.5; g.lineCap = 'round'; g.lineJoin = 'round'; g.stroke(glyph(name));
+    g.restore();
+    if (badge) {
+      const t = badge > 99 ? '99+' : String(badge), bw = 6 + t.length * 6;
+      const b = new Path2D(); roundRect(b, r - bw / 2, -r - 6, bw, 13, 6.5);
+      g.fillStyle = '#0d1012'; g.fill(b); g.lineWidth = 1; g.strokeStyle = 'rgba(255,255,255,.35)'; g.stroke(b);
+      g.fillStyle = '#fff'; g.font = '700 9.5px Inter, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, r, -r + 1);
+    }
+    return (sprites[key] = { c, full });
+  }
+  const IconDot = L.CircleMarker.extend({
+    _updatePath() {
+      const r = this._renderer;
+      if (!r || !r._drawing || this._empty()) return;
+      const { sprite: sp, dim } = this.options, h = sp.full / 2;
+      r._ctx.globalAlpha = dim ? 0.22 : 1;
+      r._ctx.drawImage(sp.c, this._point.x - h, this._point.y - h, sp.full, sp.full);
+      r._ctx.globalAlpha = 1;
+    },
+  });
+  function iconDot(p, sp, size) {
+    const d = new IconDot(pos(p), { renderer: canvas, radius: size / 2, weight: 4, sprite: sp, dim: !onFloor(p.y, p) });
+    d._p = p;
+    return d;
+  }
+
+  // ---- схема карты ----
+  // Раньше SVG вставлялся в страницу живьём: тысячи фигур с фильтром цвета перерисовывались при движении карты.
+  // Теперь схема — одна картинка: браузер рисует её в стороне от интерфейса, а при сдвиге просто двигает.
+  // Под ней лежит небольшая заранее нарисованная копия, чтобы при быстром движении не было пустых мест.
+  const clampByte = (v) => Math.max(0, Math.min(255, Math.round(v)));
+  // приглушённые цвета (saturate .72, brightness .95) записываем прямо в SVG — фильтр на каждый кадр не нужен
+  function calm(hex) {
+    const h = hex.length === 4 ? hex.replace(/[0-9a-f]/gi, '$&$&') : hex;
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), s = 0.72, k = 0.95;
+    const l = 0.213 * r + 0.715 * g + 0.072 * b;
+    return '#' + [r, g, b].map((v) => clampByte((l + (v - l) * s) * k).toString(16).padStart(2, '0')).join('');
+  }
+  class Schema {
+    constructor(text, keep, area) {
+      this.doc = new DOMParser().parseFromString(text.replace(/(fill|stroke|stop-color|color)(\s*[:=]\s*["']?\s*)(#[0-9a-f]{6}|#[0-9a-f]{3})(?![0-9a-f])/gi, (m, p, eq, c) => p + eq + calm(c)), 'image/svg+xml').documentElement;
+      this.keep = keep; this.area = area; this.images = {}; this.over = [];
+      const vb = (this.doc.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+      this.vb = vb.length === 4 && vb[2] > 0 ? vb : [0, 0, parseFloat(this.doc.getAttribute('width')) || 1000, parseFloat(this.doc.getAttribute('height')) || 1000];
+    }
+    // Адрес картинки для этажа (floor — id группы в SVG или null); faded — земля приглушена
+    url(floor, faded) {
+      const key = floor + '|' + faded;
+      if (this.images[key]) return this.images[key];
+      const root = this.doc.cloneNode(true);
+      root.setAttribute('viewBox', this.vb.join(' ')); root.setAttribute('width', this.vb[2]); root.setAttribute('height', this.vb[3]);
+      for (const g of [...root.children]) {
+        if (g.nodeName !== 'g' || !g.id) continue;
+        const base = g.id === this.keep || g.getAttribute('data-keep-with-group') === this.keep;
+        if (!base && g.id !== floor) g.remove();
+        else if (base && faded) g.style.opacity = '.3';
+      }
+      return (this.images[key] = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(root)], { type: 'image/svg+xml' })));
+    }
+    setFloor(floor, faded) {
+      const img = new Image(), key = (this.key = floor + '|' + faded);
+      img.className = 'schema-img'; img.alt = '';
+      img.onload = () => {
+        if (!map || schema !== this || this.key !== key) return;
+        const side = L.Browser.mobile ? 1200 : 2000, k = side / Math.max(this.vb[2], this.vb[3]);
+        const c = document.createElement('canvas');
+        c.width = Math.round(this.vb[2] * k); c.height = Math.round(this.vb[3] * k); c.className = 'schema-img';
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        const old = this.over;
+        this.over = [L.svgOverlay(c, this.area, { pane: 'schemaBase' }).addTo(map), L.svgOverlay(img, this.area, { pane: 'schema' }).addTo(map)];
+        old.forEach((o) => o.remove());
+        c.classList.toggle('under', faded); // полупрозрачная земля не должна складываться сама с собой
+      };
+      img.onerror = () => toast('Не удалось показать схему карты');
+      img.src = this.url(floor, faded);
+    }
+    free() { Object.values(this.images).forEach((u) => URL.revokeObjectURL(u)); this.images = {}; }
+  }
+
   function dot(color, size = 14, text = '') {
     return L.divIcon({ className: '', iconSize: [size, size], iconAnchor: [size / 2, size / 2],
       html: `<div class="mk" style="width:${size}px;height:${size}px;background:${color}">${ICONS[text] ? ic(text) : text}</div>` });
@@ -266,7 +399,7 @@ const MapView = (() => {
     if (popup) m.bindPopup(popup);
     if (label) m.bindTooltip(esc(label), { permanent: false, direction: 'top', offset: [0, -6] });
     m.addTo(groups[group]);
-    markersMeta.push({ m, p });
+    markersMeta.push({ m, p, g: group });
     counts[group] = (counts[group] || 0) + 1;
     const st = search || label;
     if (st) sidx.push({ txt: st.toLowerCase(), label: label || st, g: group, p, ref: m });
@@ -298,7 +431,7 @@ const MapView = (() => {
     });
     out.sort((a, b) => (order[sidx[a].g] ?? 99) - (order[sidx[b].g] ?? 99));
     const L2 = Object.fromEntries(allLayers().map((l) => [l[0], l]));
-    return out.slice(0, 40).map((i) => ({ i, label: sidx[i].label, g: sidx[i].g, layer: (L2[sidx[i].g] || [])[1] || '', ic: layerIc(sidx[i].g), color: (L2[sidx[i].g] || [])[2] }));
+    return out.slice(0, 40).map((i) => ({ i, label: sidx[i].label, g: sidx[i].g, layer: (L2[sidx[i].g] || [])[1] || '', sw: layerSw(sidx[i].g, (L2[sidx[i].g] || [])[2] || '#888') }));
   }
   function goto(i) {
     const e = sidx[i];
@@ -337,7 +470,7 @@ const MapView = (() => {
         if (!list.length) return '';
         const on = list.filter((l) => st[l[0]]).length;
         const open = key === 'main' || key === 'danger' || on > 0 || (ui.map.open && ui.map.open[key]);
-        return `<details class="lsect" data-sect="${key}" ${open ? 'open' : ''}><summary class="legend-sect">${name} <span class="muted">${on}/${list.length}</span></summary>${list.map(([k, nm, color]) => `<label class="layer-toggle"><input type="checkbox" data-layer="${k}" ${st[k] ? 'checked' : ''}><span class="sw" style="background:${color}">${ic(layerIc(k))}</span><span class="grow">${esc(nm)}</span>${counts[k] ? `<span class="cnt">${counts[k]}</span>` : ''}</label>`).join('')}</details>`;
+        return `<details class="lsect" data-sect="${key}" ${open ? 'open' : ''}><summary class="legend-sect">${name} <span class="muted">${on}/${list.length}</span></summary>${list.map(([k, nm, color]) => `<label class="layer-toggle"><input type="checkbox" data-layer="${k}" ${st[k] ? 'checked' : ''}>${layerSw(k, color)}<span class="grow">${esc(nm)}</span>${counts[k] ? `<span class="cnt">${counts[k]}</span>` : ''}</label>`).join('')}</details>`;
       }).join('');
   }
   function renderLayerList() { const box = $('#layerList'); if (box) box.innerHTML = layerListHtml(); }
@@ -347,7 +480,7 @@ const MapView = (() => {
       if (['labels', 'custom', 'trail'].includes(k)) continue;
       if (!counts[k] && !ALWAYS.includes(k)) continue;
       st[k] = on;
-      if (map && groups[k]) { if (on) groups[k].addTo(map); else groups[k].remove(); }
+      showGroup(k, on);
     }
     localStorage.setItem('rb_layers', JSON.stringify(st));
     renderLayerList();
@@ -359,6 +492,7 @@ const MapView = (() => {
     poly.addTo(groups[group]);
   }
 
+  // точки не с выбранного этажа — полупрозрачные
   function refreshFloorFade() {
     for (const { m, p } of markersMeta) {
       const el = m.getElement && m.getElement();
@@ -367,27 +501,26 @@ const MapView = (() => {
       if (mk) mk.classList.toggle('off', !onFloor(p.y, p));
     }
   }
+  function fadeDots() {
+    for (const d of dots.concat(finder ? finder.marks : [])) {
+      const dim = d._p.y !== undefined && !onFloor(d._p.y, d._p);
+      if (dim !== d.options.dim) { d.options.dim = dim; if (d._map) d.redraw(); }
+    }
+  }
 
   function setFloor(i) {
     ui.map.floor = i;
-    if (svgEl && svgEl.children[0]) {
-      const want = i === null ? null : cfg.layers[i].svgLayer;
-      for (const g of svgEl.children[0].children) {
-        if (!g.classList.contains('overlay-layer')) continue;
-        g.classList.toggle('hidden-layer', g.id !== want);
-      }
-      const show = i !== null && cfg.layers[i].show;
-      svgEl.classList.toggle('off-level', i !== null && !show);
-    }
+    const layer = i === null || i === undefined ? null : cfg.layers[i];
+    if (schema) schema.setFloor(layer ? layer.svgLayer || null : null, !!layer && !layer.show);
     if (floorTiles) { map.removeLayer(floorTiles); floorTiles = null; }
-    if (baseTiles) baseTiles.setOpacity(i === null ? 1 : 0.35);
-    if (baseTiles && i !== null && cfg.layers[i].tilePath) {
-      floorTiles = L.tileLayer(cfg.layers[i].tilePath, {
+    if (baseTiles) baseTiles.setOpacity(layer ? 0.35 : 1);
+    if (baseTiles && layer && layer.tilePath) {
+      floorTiles = L.tileLayer(layer.tilePath, {
         tileSize: cfg.tileSize || 256, bounds: getBounds(cfg.bounds), maxZoom: Math.max(7, cfg.maxZoom), maxNativeZoom: cfg.maxZoom,
       }).addTo(map);
     }
-    document.querySelectorAll('.floors button').forEach((b) => b.classList.toggle('on', String(i) === b.dataset.floor || (i === null && b.dataset.floor === 'null')));
-    refreshFloorFade();
+    document.querySelectorAll('.floors button').forEach((b) => b.classList.toggle('on', String(i) === b.dataset.floor || (!layer && b.dataset.floor === 'null')));
+    refreshFloorFade(); fadeDots();
   }
 
   function playerIcon(rotation) {
@@ -408,7 +541,7 @@ const MapView = (() => {
     const last = list[list.length - 1];
     if (ui.map.layers.trail && list.length > 1) {
       L.polyline(list.map((p) => pos(p.position)), { color: '#ffd75e', weight: 2, dashArray: '4 6', opacity: 0.8 }).addTo(groups.trail);
-      list.slice(0, -1).forEach((p) => L.circleMarker(pos(p.position), { renderer: canvas, radius: 4, color: '#000', weight: 1, fillColor: '#ffd75e', fillOpacity: 1 }).addTo(groups.trail));
+      list.slice(0, -1).forEach((p) => L.circleMarker(pos(p.position), { renderer: canvas, radius: 4, color: '#000', weight: 1, fillColor: '#ffd75e', fillOpacity: 1, interactive: false }).addTo(groups.trail));
     }
     playerMarker = L.marker(pos(last.position), { icon: playerIcon(last.rotation), zIndexOffset: 2000 })
       .bindPopup(`<b>Вы здесь</b><br>x ${last.position.x.toFixed(1)}, z ${last.position.z.toFixed(1)}, высота ${last.position.y.toFixed(1)}<br><span class="muted">${new Date(last.time).toLocaleTimeString('ru-RU')}</span>`)
@@ -417,6 +550,7 @@ const MapView = (() => {
       const f = floorFor(last.position);
       if (f !== ui.map.floor) setFloor(f);
     }
+    if (finder && finder.route) routeRefresh();
     if (centre && ui.map.follow) map.setView(pos(last.position), Math.max(map.getZoom(), (cfg.minZoom || 1) + 2), { animate: true });
   }
 
@@ -446,48 +580,44 @@ const MapView = (() => {
     const m = B.maps[id];
     cfg = m && m.cfg;
     const host = $('#leaflet');
+    if (schema) schema.free();
     if (map) { map.remove(); map = null; }
-    groups = {}; markersMeta = []; playerMarker = null; svgEl = null; baseTiles = null; floorTiles = null;
-    counts = {}; sidx = []; ruler = null;
+    groups = {}; markersMeta = []; dots = []; playerMarker = null; schema = null; baseTiles = null; floorTiles = null;
+    counts = {}; sidx = []; ruler = null; finder = null;
     const ctypes = {};
     for (const c of (m && m.containers) || []) ctypes[c.c] = (ctypes[c.c] || 0) + 1;
-    contLayers = Object.keys(ctypes).map((cid) => { const nm = B.containerNames[cid] || 'Контейнер'; return ['c_' + cid, nm, contColor(nm), false, 'cont']; })
+    contLayers = Object.keys(ctypes).map((cid) => { const nm = B.containerNames[cid] || 'Контейнер'; return ['c_' + cid, nm, contLook(cid)[1], false, 'cont']; })
       .sort((a, b) => ctypes[b[0].slice(2)] - ctypes[a[0].slice(2)]);
     if (!cfg) { host.innerHTML = '<div class="empty">' + ic('map') + '<div>Для этой карты нет интерактивной схемы.</div></div>'; return; }
     const maxZoom = Math.max(7, cfg.maxZoom || 6);
-    canvas = L.canvas({ padding: 0.3 });
     map = L.map(host, {
       crs: makeCRS(cfg), zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 80, wheelDebounceTime: 15, attributionControl: false,
       zoomAnimation: true, fadeAnimation: true, markerZoomAnimation: true, inertia: true,
       minZoom: cfg.minZoom || 1, maxZoom, maxBounds: scaledBounds(cfg.bounds, 1.5), zoomControl: false,
     });
+    // Порядок снизу вверх: схема → зоны → мелкие значки → крупные метки. Раньше схема ложилась поверх значков лута.
+    for (const [name, z] of [['schemaBase', 150], ['schema', 160], ['dots', 420], ['routeLine', 430]]) map.createPane(name).style.zIndex = z;
+    map.getPane('schemaBase').style.pointerEvents = 'none'; map.getPane('routeLine').style.pointerEvents = 'none';
+    canvas = L.canvas({ padding: 0.4, pane: 'dots', tolerance: L.Browser.mobile ? 8 : 2 });
     const bounds = getBounds(cfg.bounds);
     const useSat = S.settings.mapStyle === 'sat' && cfg.tilePath;
     if (useSat || !cfg.svgPath) {
       baseTiles = L.tileLayer(cfg.tilePath, { tileSize: cfg.tileSize || 256, bounds, maxZoom, maxNativeZoom: cfg.maxZoom }).addTo(map);
     } else {
-      svgEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-      L.svgOverlay(svgEl, cfg.svgBounds ? getBounds(cfg.svgBounds) : bounds, { className: 'svg-map' }).addTo(map);
-      fetch('/api/svg?url=' + encodeURIComponent(cfg.svgPath)).then((r) => r.text()).then((txt) => {
-        if (mapId !== id) return;
-        svgEl.innerHTML = txt;
-        const root = svgEl.children[0];
-        if (!root) return;
-        svgEl.setAttribute('viewBox', root.getAttribute('viewBox'));
-        for (const g of root.children) {
-          if (g.nodeName !== 'g' || !g.id) continue;
-          if (g.id === cfg.svgLayer || (g.dataset && g.dataset.keepWithGroup === cfg.svgLayer)) g.classList.add('base-layer');
-          else g.classList.add('hidden-layer', 'overlay-layer');
-        }
+      fetch('/api/svg?url=' + encodeURIComponent(cfg.svgPath)).then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); }).then((txt) => {
+        if (mapId !== id || !map || map.getContainer() !== host) return;
+        const area = cfg.svgBounds ? getBounds(cfg.svgBounds) : bounds;
+        schema = new Schema(txt, cfg.svgLayer, area);
         setFloor(ui.map.floor ?? null);
       }).catch(() => toast('Не удалось загрузить схему карты'));
     }
     map.fitBounds(bounds);
+    const seen = ui.map.views[id]; // вернуться туда, где карту смотрели в прошлый раз
+    if (seen) map.setView(seen.c, seen.z, { animate: false });
 
     for (const [k] of allLayers()) {
       groups[k] = L.layerGroup();
-      if (layersState()[k]) groups[k].addTo(map);
+      if (layersState()[k] && !hiddenByFinder(k)) groups[k].addTo(map);
     }
 
     for (const e of m.extracts) {
@@ -496,10 +626,6 @@ const MapView = (() => {
       addMarker(g, e.position, color, `<b>${esc(e.name)}</b><br>Выход: ${{ pmc: 'ЧВК', scav: 'Дикий', shared: 'общий / совместный' }[g]}`, { size: 24, text: 'door-open', label: e.name, search: e.name + ' выход' });
     }
     for (const t of m.transits) addMarker('transits', t.position, '#5fd0d6', `<b>${esc(t.name)}</b><br>Переход на: ${esc(mapName(t.to))}`, { size: 24, text: 'arrow-left-right', label: t.name });
-    for (const l of m.locks) {
-      const it = item(l.key);
-      addMarker('keys', l.position, '#c9c9c9', `<b>${esc(it.n)}</b><br>${iconImg(it, 'icon sm')} ${rub(fleaPrice(it))}${l.power ? '<br>' + ic('zap', 'sm') + ' нужно электричество' : ''}`, { size: 18, text: 'key-round', search: it.n + ' ' + (it.s || ''), label: it.n });
-    }
     for (const h of m.hazards) {
       if (h.position) addMarker('hazards', h.position, '#d9433a', `<b>${esc(h.name || h.hazardType)}</b>`, { size: 18, text: 'triangle-alert', search: (h.name || h.hazardType || '') + ' опасн' });
       addOutline('hazards', h.outline, '#d9433a');
@@ -511,30 +637,35 @@ const MapView = (() => {
         addMarker('bosses', l.pos, '#e0534a', `<b>${esc(mob ? mob.name : b.mob)}</b><br>Шанс появления: ${Math.round(b.chance * 100)}%<br>${esc(l.name)} (${Math.round((l.chance || 0) * 100)}%)`, { size: 26, text: 'skull', search: (mob ? mob.name : b.mob) + ' босс ' + l.name, label: mob ? mob.name : b.mob });
       }
     }
-    // мелких точек бывают тысячи — рисуем их на canvas, это намного быстрее DOM-маркеров
-    const dotOn = (g, p, color, popup, r = 4, txt = '', label = '') => {
-      const c = L.circleMarker(pos(p), { renderer: canvas, radius: r, color: '#000', weight: 1, fillColor: color, fillOpacity: 0.9 })
-        .bindPopup(popup).addTo(groups[g]);
+    // мелких точек бывают тысячи — рисуем их значками на canvas, это намного быстрее DOM-маркеров
+    const dotOn = (g, p, color, popup, size = 17, txt = '', label = '') => {
+      const c = iconDot(p, sprite(layerIc(g), color, size, g.startsWith('c_')), size).bindPopup(popup).addTo(groups[g]);
+      dots.push(c);
       counts[g] = (counts[g] || 0) + 1;
       if (txt) sidx.push({ txt: txt.toLowerCase(), label: label || txt, g, p, ref: c });
       return c;
     };
+    const colorOf = Object.fromEntries(allLayers().map((l) => [l[0], l[2]]));
+    for (const l of m.locks) {
+      const it = item(l.key);
+      dotOn('keys', l.position, colorOf.keys, `<b>${esc(it.n)}</b><br>${iconImg(it, 'icon sm')} ${rub(fleaPrice(it))}${l.power ? '<br>' + ic('zap', 'sm') + ' нужно электричество' : ''}`, 20, it.n + ' ' + (it.s || ''), it.n);
+    }
     const SIDE_RU = { pmc: 'ЧВК', scav: 'Дикие', all: 'все' };
-    for (const s of m.spawns) dotOn('spawns', s.position, '#eeeeee', `Спавн: ${esc((s.sides || []).map((x) => SIDE_RU[x] || x).join(', '))}`);
+    for (const s of m.spawns) dotOn('spawns', s.position, colorOf.spawns, `Спавн: ${esc((s.sides || []).map((x) => SIDE_RU[x] || x).join(', '))}`, 14);
     for (const c of m.containers) {
       const nm = B.containerNames[c.c] || 'Контейнер';
-      dotOn('c_' + c.c, c.position, contColor(nm), `<b>${esc(nm)}</b>`, 4.5, nm);
+      dotOn('c_' + c.c, c.position, colorOf['c_' + c.c], () => `<b>${esc(nm)}</b>${contPopup(c.c)}`, 18, nm);
     }
-    for (const s of m.stationary) dotOn('stationary', s.position, '#9a9a9a', 'Станковый пулемёт', 5);
-    for (const s of m.snipers || []) dotOn('snipers', s.position, '#d36bd3', '<b>Снайпер-Дикий</b><br>Стоит на возвышенности и стреляет издалека', 6, 'снайпер');
-    for (const w of m.switches || []) dotOn('switches', w.position, '#f2a541', `<b>Рубильник / кнопка</b><br><span class="muted small">${esc(w.name.replace(/_/g, ' ').slice(0, 60))}</span>`, 5.5, 'рубильник кнопка', 'Рубильник');
-    const loosePopup = (l) => `<b>Здесь может лежать</b><div class="loose-list">${l.items.map((id) => { const it = item(id); return `<div class="row small">${iconImg(it, 'icon sm')}<span class="grow">${esc(it.n)}</span><b class="price">${kRub(bestValue(it))}</b></div>`; }).join('')}</div>`;
+    for (const s of m.stationary) dotOn('stationary', s.position, colorOf.stationary, 'Станковый пулемёт');
+    for (const s of m.snipers || []) dotOn('snipers', s.position, colorOf.snipers, '<b>Снайпер-Дикий</b><br>Стоит на возвышенности и стреляет издалека', 20, 'снайпер');
+    for (const w of m.switches || []) dotOn('switches', w.position, colorOf.switches, `<b>Рубильник / кнопка</b><br><span class="muted small">${esc(w.name.replace(/_/g, ' ').slice(0, 60))}</span>`, 19, 'рубильник кнопка', 'Рубильник');
+    const loosePopup = (l) => `<b>Здесь может лежать</b><div class="loose-list">${l.items.map((id) => { const it = item(id); return `<div class="row small">${iconImg(it, 'icon sm')}<span class="grow">${esc(it.n)}</span><b class="price">${kRub(bestValue(it))}</b></div>`; }).join('')}</div>${l.all && l.all.length > l.items.length ? `<div class="muted small">и ещё ${l.all.length - l.items.length}</div>` : ''}`;
     for (const l of m.loose || []) {
       const lays = [...new Set((l.gs || []).map((g) => LOOT_LAYER[g]).filter(Boolean))];
       if (!lays.length) lays.push('l_other');
       const names = l.items.map((id) => { const it = item(id); return it.n + ' ' + (it.s || ''); }).join(' | ');
       const top = item(l.items[0]);
-      for (const g of lays) dotOn(g, l.position, (LAYERS.find((x) => x[0] === g) || [])[2], () => loosePopup(l), 4.5, names, top.n);
+      for (const g of lays) dotOn(g, l.position, colorOf[g], () => loosePopup(l), 18, names, top.n);
     }
     for (const lab of cfg.labels || []) {
       const p = { x: lab.position[0], z: lab.position[1], y: lab.position[2] ?? (lab.top !== undefined ? (lab.top + lab.bottom) / 2 : undefined) };
@@ -552,8 +683,9 @@ const MapView = (() => {
     map.on('contextmenu', (e) => addCustomPrompt(e.latlng));
     map.on('click', (e) => { if (ruler) rulerAdd(e.latlng); });
     map.on('dragstart', () => { ui.map.follow = false; renderFollowBtn(); });
-    map.on('zoomend moveend', refreshFloorFade);
-    map.on('layeradd', () => setTimeout(refreshFloorFade, 0));
+    map.on('moveend', () => { ui.map.views[id] = { c: map.getCenter(), z: map.getZoom() }; });
+    map.on('zoomend', () => { if (finder) finderDraw(); });
+    if (L.Browser.mobile) map.on('click', () => { if (!ruler && ui.map.side) setSide(false); }); // тап по карте убирает панель
     const f = ui.map.focus && mapGroup(id).includes(ui.map.focus.mapId) ? ui.map.focus : null;
     if (f) { ui.map.focus = null; ui.map.follow = false; renderFollowBtn(); }
     drawPlayer(true);
@@ -565,6 +697,116 @@ const MapView = (() => {
       flash(f.p);
     }
     renderLayerList();
+    finderRefresh();
+  }
+  function contPopup(cid) {
+    const list = (B.contLoot || {})[cid];
+    if (!list) return '';
+    const top = list.map((i) => B.items[B.lootIds[i]]).filter((it) => bestValue(it)).sort((a, b) => bestValue(b) - bestValue(a)).slice(0, 6);
+    return `<div class="muted small" style="margin-top:4px">Может лежать (самое дорогое):</div><div class="loose-list">${top.map((it) => `<div class="row small">${iconImg(it, 'icon sm')}<span class="grow">${esc(it.n)}</span><b class="price">${kRub(bestValue(it))}</b></div>`).join('')}</div>`;
+  }
+
+  // ---------- режим поиска лута ----------
+  // Пока он включён, обычные слои лута и контейнеров спрятаны: на карте только то, что вы ищете.
+  const hiddenByFinder = (k) => lootOn() && (k.startsWith('l_') || k.startsWith('c_') || k === 'spawns');
+  function showGroup(k, on) {
+    if (!map || !groups[k]) return;
+    if (on && !hiddenByFinder(k)) { if (!map.hasLayer(groups[k])) { groups[k].addTo(map); refreshFloorFade(); } } else groups[k].remove();
+  }
+  function finderRefresh() {
+    if (!map) return;
+    const st = layersState();
+    for (const [k] of allLayers()) if (k.startsWith('l_') || k.startsWith('c_') || k === 'spawns') showGroup(k, st[k]);
+    if (finder) { finder.marks.forEach((m) => m.remove()); finder.line.remove(); finder = null; }
+    if (lootOn()) {
+      const all = LootFinder.points(B, mapId, lootIds(), { loose: ui.loot.loose, containers: ui.loot.cont });
+      // «Лучшие места»: отбрасываем хвост с мизерным шансом, иначе карта превращается в кашу
+      const rough = LootFinder.scale(all);
+      const good = all.filter((x, i) => ui.loot.all || i < 12 || (rough(x.chance) >= 0.35 && i < 180));
+      const t = LootFinder.scale(good); // цвета — от худшего к лучшему среди показанного
+      for (const x of good) x.t = t(x.chance);
+      finder = { all, pts: good, marks: [], line: L.layerGroup().addTo(map), route: null, total: all.length };
+      finderDraw();
+      if (ui.loot.route) routeBuild();
+    }
+    renderLootPane(); renderRouteBar();
+  }
+  const pointIc = (x) => (x.kind === 'cont' ? contLook(x.cid)[0] : LAYER_IC[LOOT_LAYER[(item(x.items[0].id) || {}).g] || 'l_other']);
+  const pointName = (x) => (x.kind === 'cont' ? B.containerNames[x.cid] || 'Контейнер' : 'Лежит на полу или полке');
+  // Близкие на экране точки сливаются в одну с числом; приблизите — разойдутся.
+  function finderDraw() {
+    finder.marks.forEach((m) => m.remove()); finder.marks = [];
+    const z = map.getZoom(), near = 24, cells = new Map(), list = [];
+    for (const x of finder.pts) {
+      if (ui.loot.done[LootFinder.keyOf(x.p)]) continue;
+      const q = map.project(pos(x.p), z), cx = Math.floor(q.x / near), cy = Math.floor(q.y / near);
+      let hit = null;
+      for (let i = -1; i <= 1 && !hit; i++) for (let j = -1; j <= 1 && !hit; j++) hit = (cells.get((cx + i) + ':' + (cy + j)) || []).find((c) => Math.hypot(c.q.x - q.x, c.q.y - q.y) < near);
+      if (hit) { hit.pts.push(x); continue; }
+      const c = { q, pts: [x] }; list.push(c);
+      const key = cx + ':' + cy; if (cells.has(key)) cells.get(key).push(c); else cells.set(key, [c]);
+    }
+    for (const c of list.reverse()) { // лучшие рисуем последними — они сверху
+      const x = c.pts[0], size = 22 + Math.round(8 * x.t);
+      const m = iconDot(x.p, sprite(pointIc(x), LootFinder.color(Math.round(x.t * 12) / 12), size, x.kind === 'cont', c.pts.length > 1 ? c.pts.length : 0), size);
+      m.bindPopup(() => finderPopup(c.pts), { maxWidth: 300 }).addTo(map);
+      finder.marks.push(m);
+    }
+  }
+  function chanceTag(t) { return `<span class="chance" style="--c:${LootFinder.color(t)}">${LootFinder.level(t)}</span>`; }
+  function finderPopup(pts) {
+    const kinds = {};
+    for (const x of pts) { const k = pointName(x); (kinds[k] = kinds[k] || { x, n: 0 }).n++; }
+    const key = nearLock(pts[0].p);
+    return Object.entries(kinds).slice(0, 4).map(([name, { x, n }]) => `<div class="fp"><div class="row"><b class="grow">${esc(name)}${n > 1 ? ' ×' + n : ''}</b>${chanceTag(x.t)}</div>
+      <div class="loose-list">${x.items.slice(0, 5).map((i) => { const it = item(i.id); return `<div class="row small">${iconImg(it, 'icon sm')}<span class="grow">${esc(it.n)}</span></div>`; }).join('')}</div></div>`).join('')
+      + (key ? `<div class="small warn" style="margin-top:6px">${ic('key-round', 'sm')} Рядом запертая дверь: ${esc(key)}</div>` : '')
+      + `<button class="small" style="margin-top:8px" data-act="lootDone" data-id="${pts.map((x) => LootFinder.keyOf(x.p)).join(',')}">${ic('check', 'sm')} Здесь уже был</button>`;
+  }
+  function nearLock(p) {
+    const l = (B.maps[mapId].locks || []).find((k) => LootFinder.dist(k.position, p) < 6 && Math.abs((k.position.y || 0) - (p.y || 0)) < 2.5);
+    return l ? item(l.key).n : '';
+  }
+  const lastPos = () => ((S.raid.positions || []).filter((x) => !x.mapId || mapGroup(mapId).includes(x.mapId)).slice(-1)[0] || {}).position || null;
+
+  // Маршрут: пронумерованные остановки от вашей последней позиции.
+  function routeBuild() {
+    if (!finder) return;
+    const left = finder.pts.filter((x) => !ui.loot.done[LootFinder.keyOf(x.p)]);
+    const from = lastPos();
+    finder.route = LootFinder.route(LootFinder.stops(left), from, ui.loot.count);
+    finder.from = from;
+    routeDraw();
+  }
+  function routeDraw() {
+    finder.line.clearLayers();
+    const r = finder.route;
+    if (!r) return;
+    const line = (finder.from ? [finder.from] : []).concat(r.stops.map((s) => s.p)).map(pos);
+    if (line.length > 1) {
+      L.polyline(line, { pane: 'routeLine', color: '#0b0d10', weight: 7, opacity: 0.55, interactive: false }).addTo(finder.line);
+      L.polyline(line, { pane: 'routeLine', color: '#ffffff', weight: 3, dashArray: '2 8', lineCap: 'round', interactive: false }).addTo(finder.line);
+    }
+    r.stops.forEach((s, i) => {
+      const t = s.pts[0].t;
+      L.marker(pos(s.p), { zIndexOffset: 1000 - i, icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 40],
+        html: `<div class="stop ${i ? '' : 'next'}" style="--c:${LootFinder.color(t)}"><span>${i + 1}</span></div>` }) })
+        .bindPopup(() => finderPopup(s.pts), { maxWidth: 300, offset: [0, -28] }).addTo(finder.line);
+    });
+  }
+  // новая позиция (PrtScn) — маршрут перестраивается от неё, обойдённое в него не попадает
+  function routeRefresh() { routeBuild(); renderLootPane(); renderRouteBar(); }
+  function routeFit() {
+    if (!finder || !finder.route || !finder.route.stops.length) return;
+    ui.map.follow = false; renderFollowBtn();
+    const pts = finder.route.stops.map((s) => pos(s.p)).concat(finder.from ? [pos(finder.from)] : []);
+    map.fitBounds(L.latLngBounds(pts), { padding: [50, 50], maxZoom: (cfg.minZoom || 1) + 3 });
+  }
+  function lootDone(keys) {
+    for (const k of keys) ui.loot.done[k] = 1;
+    lootSave();
+    map.closePopup();
+    if (finder) { finderDraw(); if (finder.route) routeRefresh(); }
   }
 
   function drawCustom() {
@@ -666,15 +908,15 @@ const MapView = (() => {
     const st = layersState();
     st[k] = !st[k];
     localStorage.setItem('rb_layers', JSON.stringify(st));
-    if (map && groups[k]) { if (st[k]) groups[k].addTo(map); else groups[k].remove(); }
+    showGroup(k, st[k]);
     if (k === 'trail') drawPlayer(false);
   }
 
   return {
-    LAYERS, LAYER_IC, build, search, goto, rulerToggle, setAll, renderLayerList, rulerOn: () => !!ruler, zoom: (d) => map && (d > 0 ? map.zoomIn() : map.zoomOut()), drawPlayer, toggleLayer, layersState, setFloor,
+    LAYERS, LAYER_IC, build, finderRefresh, routeRefresh, routeFit, lootDone, chanceTag, pointName, pointIc, lastPos, finder: () => finder, showPoint: (p) => map && showPoint(p), search, goto, rulerToggle, setAll, renderLayerList, rulerOn: () => !!ruler, zoom: (d) => map && (d > 0 ? map.zoomIn() : map.zoomOut()), drawPlayer, toggleLayer, layersState, setFloor,
     current: () => mapId, alive: () => !!map && document.body.contains(map.getContainer()),
     drawSquad: () => { if (map) drawSquad(); },
-    refreshQuests: () => { if (!map) return; groups.quests.clearLayers(); markersMeta = markersMeta.filter((x) => x.m._map); questMarkers(); drawCustom(); refreshFloorFade(); },
+    refreshQuests: () => { if (!map) return; groups.quests.clearLayers(); markersMeta = markersMeta.filter((x) => x.g !== 'quests' && x.g !== 'custom'); questMarkers(); drawCustom(); refreshFloorFade(); },
     centre: () => { ui.map.follow = true; drawPlayer(true); },
     invalidate: () => map && map.invalidateSize(),
   };
@@ -760,7 +1002,7 @@ function renderTop() {
     <span class="spacer"></span>
     <span class="pill hide-m" title="${esc(st.logsPath || 'Логи игры не найдены')}"><span class="dot ${st.logsFound ? 'good' : 'bad'}"></span>Логи</span>
     <span class="pill hide-m" title="${esc(st.screenshotsPath || '')}"><span class="dot ${st.shotsFound ? 'good' : 'warn'}"></span>Скриншоты</span>
-    ${S.remote ? `<span class="pill live pcLink" title="Связь с ПК есть">${ic('wifi', 'sm')} <span class="lbl">связь с ПК</span></span>${IN_APP ? `<button class="icon-btn pcBtn" data-act="appChangePc" title="Подключиться к другому компьютеру">${ic('monitor')}</button>` : ''}` : `${S.phones ? `<span class="pill live hide-m" title="Телефон открыт и получает вашу позицию">${ic('smartphone', 'sm')} телефон на связи</span>` : ''}<a class="icon-btn" href="#guide" title="Гид новичка">${ic('circle-help')}</a>`}
+    ${S.remote ? `<span class="pill pcLink ${Link.state() === 'ok' ? 'live' : 'down'}" title="${Link.state() === 'ok' ? 'Связь с ПК есть' : 'Связи с ПК нет, подключаюсь снова'}">${ic(Link.state() === 'ok' ? 'wifi' : 'wifi-off', 'sm')} <span class="lbl">${Link.state() === 'ok' ? 'связь с ПК' : 'нет связи'}</span></span>${IN_APP ? `<button class="icon-btn pcBtn" data-act="appChangePc" title="Подключиться к другому компьютеру">${ic('monitor')}</button>` : ''}` : `${S.phones ? `<span class="pill live hide-m" title="Телефон открыт и получает вашу позицию">${ic('smartphone', 'sm')} телефон на связи</span>` : ''}<a class="icon-btn" href="#guide" title="Гид новичка">${ic('circle-help')}</a>`}
     ${updateBanner()}`;
   $('#modeSel').onchange = (e) => setSettings({ gameMode: e.target.value, autoGameMode: false }).then(() => toast('Режим переключён. Автоопределение по логам выключено, включить можно в настройках.'));
   $('#lvlInput').onchange = (e) => setSettings({ playerLevel: Math.max(1, Math.min(79, Number(e.target.value) || 1)) }).then(() => { buildNeed(); render(); });
@@ -823,7 +1065,6 @@ function raidPlan(ids) {
 function viewOverview() {
   const ranks = mapRanking();
   const sel = ui.overview.map ? ranks.find((r) => r.map.id === ui.overview.map) : ranks[0];
-  const act = activeTasks().length;
   const kappaTasks = Object.values(B.tasks).filter((t) => t.kappa && factionOk(t));
   const kappaDone = kappaTasks.filter((t) => taskStatus(t.id) === 'done').length;
   const col = B.tasks[B.collectorTask];
@@ -866,13 +1107,14 @@ function viewOverview() {
   </div>`;
   return top + `<div class="grid cols2">
     <div class="grid" style="align-content:start">
+      ${questCard()}
       <div class="card">
         <h3>Состояние</h3>
         <div class="list small">
           <div><span class="dot ${st.logsFound ? 'good' : 'bad'}"></span> Логи игры: ${st.logsFound ? esc(st.logsPath) : 'не найдены (укажите папку в настройках, если игра уже установлена)'}</div>
           <div><span class="dot ${st.shotsFound ? 'good' : 'warn'}"></span> Папка скриншотов: ${esc(st.screenshotsPath || '')}${st.shotsFound ? '' : st.shotsCustom ? ' (такой папки нет)' : ' (игра создаст её после первого скриншота)'}
             ${S.remote ? '' : `<button class="small ghost inline-btn" data-act="pick" data-v="screenshotsPath">${ic('folder-open', 'sm')} ${st.shotsFound ? 'Изменить' : 'Указать папку'}</button>`}</div>
-          <div>Активных квестов: <b>${act}</b> · Каппа-квестов выполнено: <b>${kappaDone}/${kappaTasks.length}</b> · Предметов «Коллекционера»: <b>${colGot}/${colItems}</b></div>
+          <div>Каппа-квестов выполнено: <b>${kappaDone}/${kappaTasks.length}</b> · Предметов «Коллекционера»: <b>${colGot}/${colItems}</b></div>
         </div>
         <div class="bar" style="margin-top:8px" title="Прогресс квестов Каппы"><div style="width:${kappaTasks.length ? (kappaDone / kappaTasks.length * 100) : 0}%"></div></div>
       </div>
@@ -891,31 +1133,187 @@ function viewOverview() {
 }
 
 // ---------- Карта ----------
+const PHONE = () => window.innerWidth <= 760;
+function mapTabs() {
+  const n = lootIds().length;
+  return [['loot', 'package-search', 'Лут', n], ['layers', 'layers', 'Слои', 0], ['tasks', 'list-checks', 'Задачи', 0]]
+    .map(([k, i, name, c]) => `<button data-act="sideTab" data-v="${k}" class="${ui.map.tab === k ? 'on' : ''}">${ic(i, 'sm')} ${name}${c ? ` <b class="cnt">${c}</b>` : ''}</button>`).join('');
+}
 function viewMap() {
   const maps = Object.values(B.maps).filter((m) => m.cfg && !/tutorial/.test(m.nn));
   const cur = ui.map.mapId || S.raid.mapId || S.settings.lastMapId || (maps.find((m) => m.nn === 'customs') || maps[0]).id;
   ui.map.mapId = cur;
-  return `<div class="mapwrap">
+  return `<div class="mapwrap ${ui.map.side ? 'side-open' : ''}" id="mapwrap">
     <div id="leaflet"></div>
     <div class="maptools">
-      <select id="mapSel">${maps.map((m) => `<option value="${m.id}" ${m.id === cur ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>
-      ${B.maps[cur] && B.maps[cur].cfg && B.maps[cur].cfg.tilePath && B.maps[cur].cfg.svgPath ? `<button data-act="mapStyle" title="Переключить вид карты">${ic('layers', 'sm')} ${S.settings.mapStyle === 'sat' ? 'Схема' : 'Спутник'}</button>` : ''}
-      <button data-act="centre" id="followBtn" class="${ui.map.follow ? 'on' : ''}" title="Держать карту на вашей позиции">${ic('locate-fixed', 'sm')} За мной</button>
-      <button data-act="ruler" id="rulerBtn" title="Линейка: кликайте по карте, чтобы измерить расстояние в метрах">${ic('ruler', 'sm')} Линейка</button>
-      <button data-act="mapFull" title="Карта на весь экран">${ic('maximize', 'sm')}</button>
-      <button data-act="toggleSide" title="Слои и поиск по карте">${ic('layers', 'sm')} Слои</button>
+      <select id="mapSel" title="Карта">${maps.map((m) => `<option value="${m.id}" ${m.id === cur ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>
+      <button data-act="openSide" data-v="loot" id="lootBtn" title="Найти на карте нужные предметы">${ic('package-search', 'sm')} <span class="t2">Поиск лута</span><span class="only-m">Лут</span></button>
+      <button data-act="openSide" data-v="layers" id="layersBtn" title="Что показывать на карте">${ic('layers', 'sm')} <span>Слои</span></button>
+      <button data-act="centre" id="followBtn" class="${ui.map.follow ? 'on' : ''}" title="Держать карту на вашей позиции">${ic('locate-fixed', 'sm')} <span class="t2">За мной</span></button>
+      <button data-act="ruler" id="rulerBtn" title="Линейка: кликайте по карте, чтобы измерить расстояние в метрах">${ic('ruler', 'sm')} <span class="t2">Линейка</span></button>
+      ${B.maps[cur] && B.maps[cur].cfg && B.maps[cur].cfg.tilePath && B.maps[cur].cfg.svgPath ? `<button data-act="mapStyle" title="Переключить вид: схема или спутник">${ic('image', 'sm')} <span class="t2">${S.settings.mapStyle === 'sat' ? 'Схема' : 'Спутник'}</span></button>` : ''}
+      <button data-act="mapFull" title="Карта на весь экран" class="hide-m">${ic('maximize', 'sm')}</button>
     </div>
     <div class="floors" id="floors"></div>
     <div class="zoombox"><button data-act="zoomIn" title="Приблизить">${ic('plus')}</button><button data-act="zoomOut" title="Отдалить">${ic('minus')}</button></div>
     <div class="map-empty" id="mapEmpty">${ic('camera')}<div><b>Где я?</b> В рейде нажмите <kbd>PrtScn</kbd> — через секунду здесь появится ваша точка и направление взгляда${S.remote ? '' : ', а на телефоне — то же самое'}.</div></div>
-    <div class="mapside ${ui.map.side ? '' : 'hidden'}" id="mapside">
-      <div><label class="search" style="display:block">${ic('search', 'sm')}<input id="mapSearch" placeholder="Найти: выход, ключ, предмет, место…" value="${esc(ui.map.q)}" style="width:100%"></label><div id="mapSearchRes" class="msr"></div></div>
-      <div id="layerList"></div>
-      <div class="hint neutral small">${ic('info', 'sm')}<div><b>PrtScn</b> в игре — показать, где вы.<br>${S.remote ? 'Долгое нажатие' : 'Правая кнопка мыши'} по карте — своя метка.<br><b>Линейка</b> — сколько метров до выхода.</div></div>
-      <div id="mapRaidInfo"></div>
+    <div class="route-bar hidden" id="routeBar"></div>
+    <div class="mapside" id="mapside">
+      <div class="ms-grip" data-act="toggleSide" title="Свернуть"><span></span></div>
+      <div class="ms-head"><div class="tabs" id="sideTabs">${mapTabs()}</div><button class="icon-btn" data-act="toggleSide" title="Свернуть панель">${ic('x')}</button></div>
+      <div class="ms-body" id="sideBody">
+        <div data-pane="loot" id="lootPane"></div>
+        <div data-pane="layers">
+          <div><label class="search" style="display:block">${ic('search', 'sm')}<input id="mapSearch" placeholder="Выход, ключ, место, контейнер…" value="${esc(ui.map.q)}" style="width:100%"></label><div id="mapSearchRes" class="msr"></div></div>
+          <div id="layerList" style="margin-top:12px"></div>
+        </div>
+        <div data-pane="tasks">
+          <div id="mapRaidInfo"></div>
+          <div class="hint neutral small" style="margin-top:12px">${ic('info', 'sm')}<div><b>PrtScn</b> в игре — показать, где вы.<br>${S.remote ? 'Долгое нажатие' : 'Правая кнопка мыши'} по карте — своя метка.</div></div>
+        </div>
+      </div>
     </div>
     <div class="coords" id="coords"></div>
   </div>`;
+}
+function setSide(open, tab) {
+  ui.map.side = open;
+  if (tab) ui.map.tab = tab;
+  const w = $('#mapwrap'); if (!w) return;
+  w.classList.toggle('side-open', open);
+  renderSide();
+}
+// всплывающие окна не должны прятаться под кнопками и панелью
+function popupMargins() {
+  L.Popup.mergeOptions({ autoPanPaddingTopLeft: [12, PHONE() ? 70 : 112], autoPanPaddingBottomRight: [ui.map.side && !PHONE() ? 366 : 12, 20] });
+}
+function renderSide() {
+  popupMargins();
+  const box = $('#sideBody'); if (!box) return;
+  for (const p of box.children) p.classList.toggle('hidden', p.dataset.pane !== ui.map.tab);
+  $('#sideTabs').innerHTML = mapTabs();
+  const on = (id, v) => { const b = $(id); if (b) b.classList.toggle('on', v); };
+  on('#lootBtn', lootOn());
+  on('#layersBtn', ui.map.side && ui.map.tab === 'layers');
+}
+// Телефон: панель закрывается ещё и смахиванием вниз за верхний край.
+function sheetSwipe() {
+  const side = $('#mapside');
+  let y0 = null, dy = 0;
+  side.addEventListener('touchstart', (e) => { y0 = PHONE() && e.target.closest('.ms-grip, .ms-head') ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+  side.addEventListener('touchmove', (e) => {
+    if (y0 === null) return;
+    dy = Math.max(0, e.touches[0].clientY - y0);
+    side.style.transition = 'none'; side.style.transform = `translateY(${dy}px)`;
+  }, { passive: true });
+  const end = () => { if (y0 === null) return; y0 = null; side.style.transition = side.style.transform = ''; if (dy > 70) setSide(false); };
+  side.addEventListener('touchend', end); side.addEventListener('touchcancel', end);
+}
+
+// ---------- поиск лута ----------
+const lootIds = () => Object.keys((S && S.progress.pool) || {}).filter((id) => B.items[id]);
+const lootOn = () => ui.loot.on && lootIds().length > 0;
+(function lootLoad() {
+  try { const v = JSON.parse(localStorage.getItem('rb_loot') || '{}'); for (const k of ['loose', 'cont', 'all', 'route', 'count', 'on', 'done', 'raidId']) if (v[k] !== undefined) ui.loot[k] = v[k]; } catch { /* пусто */ }
+})();
+function lootSave() { const { q, ...v } = ui.loot; localStorage.setItem('rb_loot', JSON.stringify(v)); }
+// в новом рейде лут снова на местах — отметки «уже был» сбрасываем
+function lootNewRaid() {
+  const id = S.raid.loadingAt || null;
+  if (!id || id === ui.loot.raidId) return false;
+  const had = Object.keys(ui.loot.done).length > 0;
+  ui.loot.raidId = id; ui.loot.done = {}; lootSave();
+  return had;
+}
+function poolSet(ids, on) {
+  const ops = ids.filter((id) => !!S.progress.pool[id] !== on).map((id) => ({ section: 'pool', key: id, value: on || null }));
+  if (on) { ui.loot.on = true; lootSave(); }
+  if (!ops.length) { MapView.alive() && MapView.finderRefresh(); return Promise.resolve(); }
+  return setProgress(ops);
+}
+// Что нужно прямо сейчас: активные квесты и следующий уровень модулей убежища.
+function lootNeedNow() {
+  const out = [];
+  for (const [id, n] of Object.entries(NEED || {})) {
+    const q = n.quests.filter((x) => x.status === 'active').reduce((a, x) => a + x.count, 0);
+    const h = n.hideout.filter((x) => x.level === (S.progress.hideout[x.station] || 0) + 1).reduce((a, x) => a + x.count, 0);
+    if (q + h > (S.progress.have[id] || 0) && B.items[id] && LootFinder.known(B, id)) out.push({ id, v: (q ? 1000 : 0) + q + h, quest: q > 0 });
+  }
+  return out.sort((a, b) => b.v - a.v);
+}
+const poolBtn = (id, small = true) => (S.progress.pool[id]
+  ? `<button class="${small ? 'small' : ''} on" data-act="poolDel" data-id="${id}" title="Убрать из поиска лута">${ic('check', 'sm')} В поиске</button>`
+  : `<button class="${small ? 'small' : ''}" data-act="poolAdd" data-id="${id}" title="Показать на карте, где это может лежать">${ic('package-search', 'sm')} Искать</button>`);
+function lootMaps() {
+  const seen = new Set();
+  return Object.values(B.maps).filter((m) => {
+    if (!m.cfg || /tutorial|dark|21|night/.test(m.nn) || seen.has(m.nn)) return false;
+    seen.add(m.nn); return true;
+  }).map((m) => m.id);
+}
+function lootResults() {
+  const q = ui.loot.q;
+  if (q.trim().length < 2) return '';
+  const res = searchItems(q, 60).filter((it) => !(it.t || []).includes('preset')).map((it) => [it, LootFinder.known(B, it.id)]).sort((a, b) => b[1] - a[1]).slice(0, 14);
+  if (!res.length) return '<div class="muted small" style="padding:8px">Такого предмета нет</div>';
+  return res.map(([it, ok]) => `<div class="msr-i ${ok ? '' : 'none'}" ${ok ? `data-act="${S.progress.pool[it.id] ? 'poolDel' : 'poolAdd'}" data-id="${it.id}"` : ''}>${iconImg(it, 'icon sm')}<span class="grow">${esc(it.n)}</span>${ok ? `<span class="padd ${S.progress.pool[it.id] ? 'on' : ''}">${ic(S.progress.pool[it.id] ? 'check' : 'plus', 'sm')}</span>` : '<span class="muted small">мест не знаем</span>'}</div>`).join('');
+}
+function renderLootPane() {
+  const box = $('#lootPane'); if (!box) return;
+  if (!$('#lootQ')) {
+    box.innerHTML = `<label class="search" style="display:block">${ic('search', 'sm')}<input id="lootQ" placeholder="Что ищете? Болты, видеокарта…" autocomplete="off" value="${esc(ui.loot.q)}" style="width:100%"></label><div id="lootRes" class="msr"></div><div id="lootDyn"></div>`;
+    const inp = $('#lootQ');
+    inp.oninput = () => { ui.loot.q = inp.value; $('#lootRes').innerHTML = lootResults(); };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') { const f = $('#lootRes .msr-i[data-act=poolAdd]'); if (f) f.click(); inp.blur(); } };
+  }
+  $('#lootRes').innerHTML = lootResults();
+  const ids = lootIds(), f = MapView.finder(), mid = ui.map.mapId;
+  const need = lootNeedNow().filter((x) => !S.progress.pool[x.id]);
+  const favs = Object.keys(S.progress.fav || {}).filter((id) => B.items[id] && LootFinder.known(B, id) && !S.progress.pool[id]);
+  const quick = `${need.length ? `<button class="small" data-act="poolNeed">${ic('backpack', 'sm')} Нужное мне: ${Math.min(need.length, 25)}</button>` : ''}${favs.length ? `<button class="small" data-act="poolFav">${ic('star', 'sm')} Избранное: ${favs.length}</button>` : ''}`;
+  if (!ids.length) {
+    $('#lootDyn').innerHTML = `<div class="row" style="margin-top:10px">${quick}</div><div class="hint neutral small" style="margin-top:12px">${ic('package-search', 'sm')}<div>Добавьте один или несколько предметов. На карте останутся только места, где они могут лежать: <b style="color:${LootFinder.color(1)}">зелёный</b> — шанс самый высокий, <b style="color:${LootFinder.color(0)}">красный</b> — самый низкий. Потом можно построить маршрут.</div></div>`;
+    renderSide(); return;
+  }
+  const cntOf = {};
+  if (f) for (const x of f.all) for (const i of x.items) cntOf[i.id] = (cntOf[i.id] || 0) + 1;
+  const chips = ids.map((id) => {
+    const it = item(id);
+    return `<span class="pchip ${f && !cntOf[id] ? 'none' : ''}" title="${esc(it.n)}">${iconImg(it, 'icon sm')}<span><b>${esc(it.s)}</b><small>${f ? (cntOf[id] ? cntOf[id] + ' ' + plural(cntOf[id], 'место', 'места', 'мест') : 'здесь нет') : ''}</small></span><button data-act="poolDel" data-id="${id}" title="Убрать">${ic('x', 'sm')}</button></span>`;
+  }).join('');
+  let main = '';
+  if (f) {
+    const rank = LootFinder.rankMaps(B, lootMaps(), ids, { loose: ui.loot.loose, containers: ui.loot.cont });
+    const here = rank.find((r) => mapGroup(mid).includes(r.id));
+    const top = rank.filter((r) => !here || r.id !== here.id).slice(0, 3);
+    const best = here && rank[0] && rank[0].id === here.id;
+    const r = f.route;
+    main = `<div class="legend-bar"><span>низкий шанс</span><i style="background:linear-gradient(90deg, ${[0, 0.25, 0.5, 0.75, 1].map((t) => LootFinder.color(t)).join(', ')})"></i><span>высокий</span></div>
+      <div class="row small" style="margin-top:8px"><label class="ck"><input type="checkbox" data-loot="cont" ${ui.loot.cont ? 'checked' : ''}> ${ic('box', 'sm')} Контейнеры</label><label class="ck"><input type="checkbox" data-loot="loose" ${ui.loot.loose ? 'checked' : ''}> ${ic('package', 'sm')} На полу</label><label class="ck"><input type="checkbox" data-loot="all" ${ui.loot.all ? 'checked' : ''}> Все места${f.total > f.pts.length || ui.loot.all ? ` (${f.total})` : ''}</label></div>
+      ${f.pts.length ? `<div class="row" style="margin-top:12px"><button class="primary grow" data-act="routeToggle">${ic('route', 'sm')} ${ui.loot.route ? 'Убрать маршрут' : 'Построить маршрут'}</button>
+        <select data-loot="count" title="Сколько мест обойти">${[5, 8, 12, 16].map((n) => `<option value="${n}" ${n === ui.loot.count ? 'selected' : ''}>${n} мест</option>`).join('')}</select></div>` : `<div class="hint neutral small" style="margin-top:12px">${ic('info', 'sm')}<div>На этой карте таких мест нет${ui.loot.cont && ui.loot.loose ? '' : ' (часть мест скрыта переключателями выше)'}.</div></div>`}
+      ${r ? `<div class="small muted" style="margin:8px 0 4px">${f.from ? 'От вашей позиции' : 'Нажмите PrtScn в рейде, и маршрут начнётся от вас'} · ${Math.round(r.length)} м по прямой</div>
+        <div class="stops">${r.stops.map((s, i) => `<div class="stop-i" data-act="routeGo" data-i="${i}"><span class="n" style="background:${LootFinder.color(s.pts[0].t)}">${i + 1}</span><span class="grow"><b>${esc(MapView.pointName(s.pts[0]))}${s.pts.length > 1 ? ` <span class="muted">+${s.pts.length - 1}</span>` : ''}</b><small>${esc([...new Set(s.pts.flatMap((x) => x.items.map((q) => item(q.id).s)))].slice(0, 4).join(', '))}</small></span><button class="small icon-btn" data-act="routeDone" data-i="${i}" title="Облутал">${ic('check', 'sm')}</button></div>`).join('')}</div>` : ''}
+      ${best ? `<div class="small good" style="margin-top:12px">${ic('circle-check', 'sm')} Это лучшая карта для вашего списка</div>` : ''}
+      ${top.length ? `<div class="legend-sect" style="margin-top:12px">Где ещё искать</div><div class="row">${top.map((x) => `<button class="small" data-act="lootMap" data-id="${x.id}">${esc(mapName(x.id))}${here && x.score > here.score * 1.25 ? ` <span class="good">лучше в ${(x.score / here.score).toFixed(1).replace('.0', '').replace('.', ',')}×</span>` : ''}</button>`).join('')}</div>` : ''}`;
+  }
+  const done = Object.keys(ui.loot.done).length;
+  $('#lootDyn').innerHTML = `<div class="pchips">${chips}</div>
+    <div class="row" style="margin-top:8px">${quick}<button class="small" data-act="lootSwitch">${ic(ui.loot.on ? 'eye-off' : 'eye', 'sm')} ${ui.loot.on ? 'Пауза' : 'Включить поиск'}</button><button class="small" data-act="poolClear">${ic('trash-2', 'sm')} Очистить</button>${done ? `<button class="small" data-act="lootReset">${ic('rotate-ccw', 'sm')} Вернуть облутанное</button>` : ''}</div>
+    ${main}
+    <div class="muted small" style="margin-top:12px">Шанс — оценка: он выше там, где список возможных предметов короче. Точных цифр разработчики игры не публикуют.</div>`;
+  renderSide();
+}
+// Строка внизу карты: следующая остановка и кнопка «Облутал» — чтобы не открывать панель на ходу.
+function renderRouteBar() {
+  const bar = $('#routeBar'); if (!bar) return;
+  const f = MapView.finder(), s = f && f.route && f.route.stops[0];
+  bar.classList.toggle('hidden', !s);
+  const w = $('#mapwrap'); if (w) w.classList.toggle('has-route', !!s);
+  if (!s) return;
+  const from = f.from, d = from ? Math.round(LootFinder.dist(from, s.p)) : null;
+  bar.innerHTML = `<span class="n" style="background:${LootFinder.color(s.pts[0].t)}">1</span><div class="grow" data-act="routeGo" data-i="0"><b>${esc(MapView.pointName(s.pts[0]))}${s.pts.length > 1 ? ` +${s.pts.length - 1}` : ''}</b><small>${d !== null ? d + ' м · ' : ''}шанс ${LootFinder.level(s.pts[0].t)}</small></div>
+    <button data-act="routeFit" class="icon-btn" title="Весь маршрут">${ic('route')}</button><button class="primary" data-act="routeDone" data-i="0">${ic('check', 'sm')} Облутал</button>`;
 }
 function renderFollowBtn() { const b = $('#followBtn'); if (b) b.classList.toggle('on', ui.map.follow); }
 function renderMapInfo() {
@@ -940,14 +1338,17 @@ function afterMap() {
     ui.map.q = ms.value;
     const res = MapView.search(ms.value);
     $('#mapSearchRes').innerHTML = ms.value.trim().length < 2 ? '' : res.length
-      ? res.map((r) => `<div class="msr-i" data-act="mapGo" data-i="${r.i}"><span class="sw" style="background:${r.color || '#888'}">${ic(r.ic)}</span><span class="grow">${esc(r.label)}</span><span class="muted small">${esc(r.layer)}</span></div>`).join('')
+      ? res.map((r) => `<div class="msr-i" data-act="mapGo" data-i="${r.i}">${r.sw}<span class="grow">${esc(r.label)}</span><span class="muted small">${esc(r.layer)}</span></div>`).join('')
       : '<div class="muted small" style="padding:6px">Ничего не нашлось на этой карте</div>';
   };
   ms.oninput = runSearch;
   ms.onkeydown = (e) => { if (e.key === 'Enter') { const first = $('#mapSearchRes .msr-i'); if (first) first.click(); } };
   if (ui.map.q) runSearch();
+  sheetSwipe(); renderSide();
   $('#mapside').addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.sect) { ui.map.open = ui.map.open || {}; ui.map.open[d.dataset.sect] = d.open; } }, true);
   $('#mapside').onchange = (e) => {
+    const lk = e.target.dataset.loot;
+    if (lk) { ui.loot[lk] = lk === 'count' ? Number(e.target.value) : e.target.checked; lootSave(); MapView.finderRefresh(); return; }
     const l = e.target.dataset.layer;
     if (l) { MapView.toggleLayer(l); MapView.renderLayerList(); }
     const o = e.target.dataset.obj;
@@ -1041,8 +1442,10 @@ function viewQuests() {
     && (!q || t.name.toLowerCase().includes(q) || t.objectives.some((o) => (o.description || '').toLowerCase().includes(q))));
   list.sort((a, b) => a.t.lvl - b.t.lvl || a.t.name.localeCompare(b.t.name));
   const tabs = [['active', 'Активные'], ['available', 'Доступные'], ['locked', 'Закрытые'], ['deferred', 'Отложенные'], ['done', 'Выполненные'], ['all', 'Все']];
+  if (f.status === 'mark') return viewQuickMark();
   return `<div class="row" style="margin-bottom:12px">
       <div class="tabs" style="margin:0">${tabs.map(([k, n]) => `<button data-act="qStatus" data-v="${k}" class="${f.status === k ? 'on' : ''}">${n}${counts[k] !== undefined ? ` <span class="muted">${counts[k]}</span>` : ''}</button>`).join('')}</div>
+      <button data-act="qStatus" data-v="mark" title="Отметить квесты, которые вы взяли раньше">${ic('list-checks', 'sm')} Быстрая отметка</button>
       <span class="spacer"></span>
       <label class="search">${ic('search', 'sm')}<input data-input="qSearch" placeholder="Поиск квеста или цели…" value="${esc(f.q)}" style="width:260px"></label>
     </div>
@@ -1053,6 +1456,34 @@ function viewQuests() {
       <span class="muted small">Показано: ${list.length}</span>
     </div>
     <div class="list">${list.slice(0, 300).map(({ t, st }) => taskCard(t, st)).join('')}</div>`;
+}
+// Квесты, взятые до установки Raid Buddy (или когда логи уже удалены), игра в логах не повторяет.
+// Здесь их отмечают одним касанием; всё, что нужно было сделать до них, засчитывается само.
+function viewQuickMark() {
+  const f = ui.quests, q = f.q.trim().toLowerCase();
+  const all = Object.values(B.tasks).filter(factionOk);
+  const traders = [...new Set(all.map((t) => t.trader))].map((id) => trader(id)).filter((t) => t.name);
+  const order = { active: 0, available: 1, locked: 2 };
+  const list = all.map((t) => ({ t, st: taskStatus(t.id) })).filter(({ t, st }) => st in order && (!f.trader || t.trader === f.trader) && (!q || t.name.toLowerCase().includes(q)))
+    .sort((a, b) => order[a.st] - order[b.st] || (a.t.lvl || 99) - (b.t.lvl || 99) || a.t.name.localeCompare(b.t.name));
+  return `<div class="row" style="margin-bottom:12px"><button data-act="qStatus" data-v="active">${ic('chevron-right', 'sm back')} К списку квестов</button>
+      <label class="search grow">${ic('search', 'sm')}<input data-input="qSearch" placeholder="Название квеста…" value="${esc(f.q)}" style="width:100%"></label></div>
+    <div class="hint neutral small" style="margin-bottom:12px">${ic('info', 'sm')}<div>Откройте в игре «Персонаж → Задачи» и отметьте здесь то, что взято. Предыдущие квесты цепочки засчитаются сами. Новые квесты Raid Buddy отметит по логам.</div></div>
+    <div class="qtraders"><button data-act="qmTrader" data-id="" class="${f.trader ? '' : 'on'}">Все</button>${traders.map((t) => `<button data-act="qmTrader" data-id="${t.id}" class="${f.trader === t.id ? 'on' : ''}"><img src="${esc(t.img || '')}" alt="">${esc(t.name)}</button>`).join('')}</div>
+    <div class="qmark">${list.map(({ t, st }) => `<button class="qm ${st}" data-act="qmToggle" data-id="${t.id}"><span class="box">${st === 'active' ? ic('check', 'sm') : ''}</span><span class="grow"><b>${esc(t.name)}</b><small>${esc(trader(t.trader).name)}${t.lvl ? ' · ур. ' + t.lvl : ''}${t.map ? ' · ' + esc(mapName(t.map)) : ''}${st === 'locked' ? ' · ещё закрыт' : ''}</small></span></button>`).join('') || '<div class="muted">Ничего не нашлось</div>'}</div>`;
+}
+// Что о квестах сказали логи игры, новое сверху.
+function logEvents() {
+  return Object.entries(S.progress.questLog || {}).filter(([id]) => B.tasks[id]).map(([id, v]) => ({ id, ...v })).sort((a, b) => b.t.localeCompare(a.t));
+}
+function questCard() {
+  const act = activeTasks(), st = S.status || {}, ev = logEvents().slice(0, 4);
+  const word = { active: ['взят', 'plus'], done: ['выполнен', 'check'], failed: ['провален', 'x'] };
+  const when = (t) => { const d = new Date(t.replace(' ', 'T')); return isNaN(d) ? '' : agoText(d.getTime()); };
+  return `<div class="card"><div class="row"><h3 class="grow" style="margin:0">${ic('scroll-text', 'sm')} Активные задания: ${act.length}</h3><button class="small" data-act="qQuick">${ic('list-checks', 'sm')} Отметить взятые</button></div>
+    ${act.length ? `<div class="qchips" style="margin-top:10px">${act.slice(0, 14).map((t) => `<span class="qchip st-active click" data-act="gsGo" data-type="quest" data-id="${t.id}">${esc(t.name)}</span>`).join('')}${act.length > 14 ? `<span class="qchip">ещё ${act.length - 14}</span>` : ''}</div>` : '<div class="muted small" style="margin-top:8px">Пока ни одного. Новые квесты отметятся сами, когда вы возьмёте их у торговца. Взятые раньше отметьте кнопкой справа — в логах игры их уже нет.</div>'}
+    ${ev.length ? `<div class="legend-sect" style="margin-top:12px">Из логов игры</div>${ev.map((e) => `<div class="small row" style="gap:6px">${ic(word[e.s][1], 'sm')}<span class="grow">${esc(B.tasks[e.id].name)} — ${word[e.s][0]}</span><span class="muted">${when(e.t)}</span></div>`).join('')}` : ''}
+    ${S.remote || !st.logsFound ? '' : `<div class="row" style="margin-top:10px"><button class="small ghost" data-act="rescanLogs" title="Прочитать все логи игры с начала. Статусы из логов заменят отмеченные вручную">${ic('history', 'sm')} Перечитать логи</button></div>`}</div>`;
 }
 function taskCard(t, st) {
   const open = ui.quests.open[t.id];
@@ -1151,7 +1582,7 @@ function itemDetail(it) {
       ${n.quests.map((x) => `<div>${ic('scroll-text', 'sm')} ${esc(B.tasks[x.task].name)} — ×${x.count} ${x.fir ? '<span class="tag fir">FIR</span>' : ''} <span class="muted">${STATUS_RU[x.status]}</span></div>`).join('')}
       ${n.hideout.map((x) => `<div>${ic('house', 'sm')} ${esc(B.stations[x.station].name)} ур. ${x.level} — ×${x.count} ${x.fir ? '<span class="tag fir">FIR</span>' : ''}</div>`).join('')}
     </div>` : '<div class="muted small" style="margin-top:12px">Для ваших оставшихся квестов и убежища не нужен.</div>'}
-    <div class="row" style="margin-top:12px">${it.wiki ? `<button class="small" data-act="url" data-url="${esc(it.wiki)}">Вики</button>` : ''}<button class="small" data-act="url" data-url="https://tarkov.dev/item/${esc(it.nn)}">tarkov.dev</button></div>
+    <div class="row" style="margin-top:12px">${LootFinder.known(B, it.id) ? poolBtn(it.id) : ''}${it.wiki ? `<button class="small" data-act="url" data-url="${esc(it.wiki)}">Вики</button>` : ''}<button class="small" data-act="url" data-url="https://tarkov.dev/item/${esc(it.nn)}">tarkov.dev</button></div>
   </div>`;
 }
 async function drawPriceChart(id) {
@@ -1241,6 +1672,7 @@ function viewNeeded() {
     <div class="grow" style="min-width:0"><b>${esc(r.it.n)}</b> ${r.fir ? '<span class="tag fir">FIR</span>' : ''}
       <div class="muted small">${[...r.quests.map((x) => ic('scroll-text', 'sm') + ' ' + esc(B.tasks[x.task].name) + ' ×' + x.count), ...r.hide.map((x) => ic('house', 'sm') + ' ' + esc(B.stations[x.station].name) + ' ' + x.level + ' ×' + x.count), r.kappa ? ic('trophy', 'sm') + ' Каппа' : ''].filter(Boolean).join(' · ')}</div></div>
     <div class="price small muted">${rub(fleaPrice(r.it))}</div>
+    ${LootFinder.known(B, r.it.id) ? poolBtn(r.it.id) : ''}
     <span class="counter"><button class="small" data-act="haveDec" data-id="${r.it.id}">−</button><span class="${r.have >= r.need ? 'good' : ''}">${r.have}/${r.need}</span><button class="small" data-act="haveInc" data-id="${r.it.id}">+</button></span>
   </div>`).join('')}</div>`;
 }
@@ -1765,9 +2197,15 @@ function rerenderKeepFocus() {
   if (key) { const el = document.querySelector(`[data-input="${key}"]`); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { /* select */ } } }
 }
 
+let poolSeen = '';
 function onProgress() {
   buildNeed();
-  if (view === 'map' && MapView.alive()) { MapView.refreshQuests(); renderMapInfo(); } else render();
+  if (view === 'map' && MapView.alive()) {
+    MapView.refreshQuests(); renderMapInfo();
+    const p = lootIds().join(); // список поиска мог поменяться и на другом устройстве
+    if (p !== poolSeen) { poolSeen = p; MapView.finderRefresh(); }
+    renderNav();
+  } else render();
 }
 
 // ---------- события ----------
@@ -1779,6 +2217,19 @@ document.addEventListener('click', (e) => {
     openMap: () => { ui.map.mapId = id; ui.map.floor = null; location.hash = 'map'; },
     pickPlan: () => { ui.overview.map = id; render(); },
     qStatus: () => { ui.quests.status = v; render(); },
+    qQuick: () => { Object.assign(ui.quests, { status: 'mark', q: '', trader: '' }); location.hash = 'quests'; },
+    qmTrader: () => { ui.quests.trader = id; render(); },
+    qmToggle: () => {
+      const before = { ...S.progress.tasks }, undo = ui.quests.undo;
+      if (taskStatus(id) === 'active') {
+        // сняли случайную отметку — возвращаем и цепочку, которая засчиталась вместе с ней
+        const back = (undo[id] || []).map((k) => ({ section: 'tasks', key: k, value: null }));
+        delete undo[id];
+        return setProgress([{ section: 'tasks', key: id, value: null }, ...back]).catch(() => {});
+      }
+      return setProgress([{ section: 'tasks', key: id, value: 'active' }]).then(() => { undo[id] = Object.keys(S.progress.tasks).filter((k) => k !== id && !before[k]); }).catch(() => {});
+    },
+    rescanLogs: () => { toast('Читаю логи игры…'); api('/api/action', { type: 'rescanLogs' }).then((r) => toast(r.applied ? `Записей о квестах в логах: ${r.applied}` : 'В логах нет записей о квестах', 'history', 3500)).catch((e) => toast(e.message, 'circle-alert', 3500)); },
     qToggle: () => { ui.quests.open[id] = !ui.quests.open[id]; render(); },
     qSet: () => setProgress([{ section: 'tasks', key: id, value: v || null }]),
     qMap: () => {
@@ -1806,6 +2257,21 @@ document.addEventListener('click', (e) => {
     zoomIn: () => MapView.zoom(1), zoomOut: () => MapView.zoom(-1),
     mapGo: () => MapView.goto(Number(el.dataset.i)),
     layersAll: () => MapView.setAll(v === '1'),
+    sideTab: () => setSide(true, v),
+    openSide: () => setSide(!(ui.map.side && ui.map.tab === v), v),
+    poolAdd: () => poolSet([id], true).then(() => { if (view !== 'map') toast('Добавлено в поиск лута — откройте карту', 'package-search', 1800); }).catch(() => {}),
+    poolDel: () => poolSet([id], false).catch(() => {}),
+    poolNeed: () => poolSet(lootNeedNow().slice(0, 25).map((x) => x.id), true).catch(() => {}),
+    poolFav: () => poolSet(Object.keys(S.progress.fav || {}).filter((x) => B.items[x] && LootFinder.known(B, x)), true).catch(() => {}),
+    poolClear: () => poolSet(lootIds(), false).catch(() => {}),
+    lootSwitch: () => { ui.loot.on = !ui.loot.on; lootSave(); MapView.finderRefresh(); },
+    lootReset: () => { ui.loot.done = {}; lootSave(); MapView.finderRefresh(); },
+    lootDone: () => MapView.lootDone(id.split(',')),
+    lootMap: () => { ui.map.mapId = id; ui.map.floor = null; render(); },
+    routeToggle: () => { ui.loot.route = !ui.loot.route; lootSave(); MapView.finderRefresh(); if (ui.loot.route) { if (PHONE()) setSide(false); MapView.routeFit(); } },
+    routeFit: () => MapView.routeFit(),
+    routeGo: () => { const f = MapView.finder(), s = f && f.route && f.route.stops[Number(el.dataset.i)]; if (s) { if (PHONE()) setSide(false); MapView.showPoint(s.p); } },
+    routeDone: () => { const f = MapView.finder(), s = f && f.route && f.route.stops[Number(el.dataset.i)]; if (s) MapView.lootDone(s.pts.map((x) => LootFinder.keyOf(x.p))); },
     ruler: () => { const on = MapView.rulerToggle(); el.classList.toggle('on', on); toast(on ? 'Линейка: кликайте по карте. Нажмите «Линейка» ещё раз, чтобы убрать.' : 'Линейка убрана', 'ruler', 2200); },
     mapFull: () => {
       const w = $('.mapwrap');
@@ -1850,8 +2316,9 @@ document.addEventListener('click', (e) => {
     wizDone: () => wizClose(false),
     wizGuide: () => wizClose(true),
     wizOpen: () => { wiz.open = true; wiz.step = 0; renderWizard(); },
+    appFindPc: () => { location.href = 'http://localhost/'; },
     appChangePc: () => { location.href = 'http://localhost/?change=1'; },
-    toggleSide: () => { ui.map.side = !ui.map.side; $('#mapside').classList.toggle('hidden', !ui.map.side); MapView.invalidate(); },
+    toggleSide: () => setSide(!ui.map.side),
     pick: async () => {
       const r = await api('/api/action', { type: 'pickFolder', what: v });
       if (!r.path) return;
@@ -1923,7 +2390,7 @@ async function loadBundle() {
   $('#loadingText').textContent = 'Загружаю данные игры (первый раз может занять до минуты)…';
   for (let attempt = 0; ; attempt++) {
     try {
-      B = await api('/api/bundle?mode=' + (S.settings.gameMode || 'regular'));
+      B = await api('/api/bundle?mode=' + (S.settings.gameMode || 'regular'), null, 120000);
       break;
     } catch (e) {
       $('#loadingText').textContent = `Не удалось загрузить данные: ${e.message}. Пробую ещё раз…`;
@@ -1933,76 +2400,166 @@ async function loadBundle() {
   $('#loading').classList.add('hidden');
 }
 
-function connectEvents() {
-  const es = new EventSource('/api/events');
-  es.addEventListener('position', (e) => {
-    const p = JSON.parse(e.data);
+// ---------- связь с компьютером ----------
+// Телефон засыпает, Wi-Fi отваливается, Raid Buddy перезапускают — соединение при этом часто не закрывается,
+// а молча умирает. Поэтому следим за пульсом сервера, переподключаемся сами и каждый раз сверяем всё состояние.
+const Link = (() => {
+  const SILENCE = 20000; // пульс идёт раз в 8 секунд
+  let es = null, heard = 0, tick = Date.now(), state = 'ok', downAt = 0, tries = 0, timer = 0, openedAt = 0;
+
+  function set(next) {
+    if (next === 'ok') { downAt = 0; tries = 0; } else if (!downAt) downAt = Date.now();
+    if (state !== next) { state = next; if (S && B && !QUICK) renderTop(); }
+    bar();
+  }
+  function bar() {
+    const el = $('#linkBar');
+    if (!el || QUICK) return;
+    const show = state === 'key' || (state === 'wait' && Date.now() - downAt > 4000);
+    el.classList.toggle('hidden', !show);
+    if (!show) return;
+    const html = state === 'key'
+      ? `${ic('wifi-off', 'sm')}<span class="grow">Ключ доступа сменили на компьютере. Отсканируйте QR-код заново.</span>${IN_APP ? '<button class="small" data-act="appChangePc">Сканировать</button>' : ''}`
+      : `<span class="spin"></span><span class="grow">${S.remote ? 'Нет связи с компьютером — подключаюсь снова…' : 'Программа не отвечает — подключаюсь снова…'}</span>${IN_APP ? '<button class="small" data-act="appFindPc">Найти ПК</button>' : ''}`;
+    if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; }
+  }
+  function close() { clearTimeout(timer); if (es) { es.close(); es = null; } }
+  function open() {
+    close();
+    heard = openedAt = Date.now();
+    es = new EventSource('/api/events');
+    es.addEventListener('hello', () => { heard = Date.now(); resync(); });
+    es.addEventListener('ping', () => { heard = Date.now(); });
+    for (const [name, fn] of Object.entries(EVENTS)) {
+      es.addEventListener(name, (e) => { heard = Date.now(); fn(JSON.parse(e.data)); });
+    }
+    es.onerror = () => { set(state === 'key' ? 'key' : 'wait'); retry(); };
+  }
+  // Повторяем с растущей паузой, но не реже раза в 8 секунд.
+  function retry() {
+    close();
+    timer = setTimeout(async () => {
+      // 403 означает, что ключ сменили: сколько ни пробуй, не пустит
+      const st = await api('/api/state', null, 5000).then(() => 200, (e) => e.status || 0);
+      if (st === 403) set('key');
+      if (st === 200) open(); else retry();
+    }, Math.min(8000, 700 * 1.6 ** tries++));
+  }
+  // Всё, что случилось, пока связи не было: позиции, карта рейда, квесты, настройки, новые цены.
+  async function resync() {
+    let st;
+    try { st = await api('/api/state', null, 8000); } catch (e) { set(e.status === 403 ? 'key' : 'wait'); retry(); return; }
+    const old = S;
+    if (S.remote && old.version && st.version !== old.version) { location.reload(); return; } // программу обновили — берём новый интерфейс
+    S = st; set('ok');
+    if (QUICK) return;
+    applyTheme();
+    const same = (k) => JSON.stringify(old[k]) === JSON.stringify(S[k]);
+    const modeChanged = old.settings.gameMode !== S.settings.gameMode;
+    if (modeChanged || (S.dataRev && B.updated && S.dataRev !== B.updated)) {
+      try { B = await api('/api/bundle?mode=' + (S.settings.gameMode || 'regular'), null, 60000); } catch { /* останутся прежние данные */ }
+    } else if (['progress', 'raid', 'settings', 'squad', 'status'].every(same)) { renderTop(); return; }
+    lootNewRaid(); buildNeed();
+    const moved = S.raid.mapId && S.raid.mapId !== old.raid.mapId;
+    if (view === 'map' && moved) { ui.map.mapId = S.raid.mapId; ui.map.floor = null; }
+    if (view === 'map' && MapView.alive() && !moved && !modeChanged) {
+      renderTop(); onProgress(); MapView.drawSquad(); MapView.drawPlayer(!same('raid'));
+    } else if (!sqTyping()) rerenderKeepFocus();
+  }
+  // Экран включили, вернулись в приложение, появилась сеть: старому соединению не верим.
+  function wake() {
+    if (Date.now() - openedAt < 1500) return;
+    tries = 0; if (downAt) downAt = Date.now(); // время сна — не время обрыва
+    open();
+  }
+  function start() {
+    open();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+    document.addEventListener('resume', wake); // событие приложения для Android
+    window.addEventListener('pageshow', (e) => { if (e.persisted) wake(); });
+    window.addEventListener('online', wake);
+    setInterval(() => {
+      const now = Date.now(), slept = now - tick > 7000;
+      tick = now;
+      if (document.hidden) return;
+      if (slept) { wake(); return; }
+      if (es && now - heard > SILENCE) { set('wait'); tries = 0; retry(); }
+      bar();
+      // долго нет связи — вдруг у компьютера новый адрес: страница подключения умеет его найти и вернётся сюда сама
+      if (IN_APP && state === 'wait' && now - downAt > 45000) location.href = 'http://localhost/';
+    }, 2000);
+  }
+  return { start, state: () => state };
+})();
+
+const EVENTS = {
+  position: (p) => {
     S.raid.positions = [...(S.raid.positions || []), p].slice(-200);
-    if (p.mapId && view === 'map' && ui.map.mapId !== p.mapId && !mapGroup(ui.map.mapId).includes(p.mapId)) { ui.map.mapId = p.mapId; ui.map.floor = null; render(); return; }
     if (QUICK) return;
     positionFeedback();
+    if (p.mapId && view === 'map' && ui.map.mapId !== p.mapId && !mapGroup(ui.map.mapId).includes(p.mapId)) { ui.map.mapId = p.mapId; ui.map.floor = null; render(); return; }
     if (view === 'map' && MapView.alive()) MapView.drawPlayer(true);
     else if (S.remote) { ui.map.mapId = p.mapId || ui.map.mapId; ui.map.follow = true; location.hash = 'map'; }
     else toast('Позиция получена — она уже на карте', 'map-pin');
-  });
-  es.addEventListener('raid', (e) => {
-    const r = JSON.parse(e.data);
+  },
+  raid: (r) => {
     const mapChanged = r.mapId && r.mapId !== S.raid.mapId;
     S.raid = r;
     if (QUICK) return;
-    if (mapChanged && view === 'map') { ui.map.mapId = r.mapId; ui.map.floor = null; render(); } else if (view === 'map' && MapView.alive()) { renderTop(); MapView.drawPlayer(false); } else render();
-  });
-  es.addEventListener('progress', (e) => { S.progress = JSON.parse(e.data).progress; onProgress(); });
-  es.addEventListener('status', (e) => {
-    if (e.data === JSON.stringify(S.status)) return; // ничего не поменялось — не перерисовываем
-    S.status = JSON.parse(e.data);
+    const fresh = lootNewRaid();
+    if (mapChanged && view === 'map') { ui.map.mapId = r.mapId; ui.map.floor = null; render(); } else if (view === 'map' && MapView.alive()) { renderTop(); if (fresh) MapView.finderRefresh(); MapView.drawPlayer(false); } else render();
+  },
+  progress: (d) => { S.progress = d.progress; onProgress(); },
+  status: (st) => {
+    if (JSON.stringify(st) === JSON.stringify(S.status)) return; // ничего не поменялось — не перерисовываем
+    S.status = st;
     if (QUICK) return;
     if (view === 'overview') render();
     else if (view === 'settings' && !(document.activeElement && document.activeElement.matches('input, select'))) render();
     else renderTop();
-  });
-  es.addEventListener('settings', (e) => { Object.assign(S.settings, JSON.parse(e.data).settings); applyTheme(); });
-  es.addEventListener('mode', async () => {
-    const st = await api('/api/state'); S = st; applyTheme();
+  },
+  settings: (d) => { Object.assign(S.settings, d.settings); applyTheme(); },
+  mode: async () => {
+    S = await api('/api/state'); applyTheme();
     await loadBundle(); buildNeed(); render();
-  });
-  es.addEventListener('update', (e) => {
-    S.update = JSON.parse(e.data);
+  },
+  update: (u) => {
+    S.update = u;
     if (QUICK) return;
     renderTop();
     const t = $('#updText'); if (t) t.innerHTML = updateText();
-  });
-  es.addEventListener('data', async () => {
+  },
+  data: async () => {
     try {
       B = await api('/api/bundle?mode=' + (S.settings.gameMode || 'regular'));
       buildNeed();
       if (view !== 'map' && !QUICK) render();
     } catch { /* попробуем в следующий раз */ }
-  });
-  es.addEventListener('squad', (e) => {
-    S.squad = JSON.parse(e.data);
+  },
+  squad: (q) => {
+    S.squad = q;
     if (QUICK) return;
     if (view === 'map' && MapView.alive()) { MapView.drawSquad(); renderMapInfo(); renderNav(); } else if (view === 'squad' && !sqTyping()) render(); else renderNav();
-  });
-  es.addEventListener('phones', (e) => { S.phones = JSON.parse(e.data).count; if (!QUICK) renderTop(); });
-  es.addEventListener('log', (e) => {
-    S.logs = [...(S.logs || []), JSON.parse(e.data)].slice(-60);
+  },
+  phones: (d) => { S.phones = d.count; if (!QUICK) renderTop(); },
+  log: (line) => {
+    S.logs = [...(S.logs || []), line].slice(-60);
     const box = $('#logbox'); if (box) { box.textContent = S.logs.join('\n'); box.scrollTop = box.scrollHeight; }
-  });
-  es.onerror = () => { /* EventSource сам переподключится */ };
-}
+  },
+};
 
 (async function init() {
   for (;;) {
-    try { S = await api('/api/state'); break; } catch { await new Promise((r) => setTimeout(r, 1500)); }
+    try { S = await api('/api/state', null, 8000); break; } catch { await new Promise((r) => setTimeout(r, 1500)); }
   }
   applyTheme();
   const h = location.hash.slice(1);
   if (!QUICK && NAV.some((n) => n[0] === h)) view = h;
   await loadBundle();
+  lootNewRaid();
   buildNeed();
   initGlobalSearch();
   render();
   renderWizard();
-  connectEvents();
+  Link.start();
 })();

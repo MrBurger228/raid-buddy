@@ -199,6 +199,25 @@ function itemGroup(it, catNorm) {
   return null;
 }
 
+// Что может лежать в контейнерах каждого типа (tools/update-container-loot.js).
+const CONTAINER_LOOT = require('./data/container-loot.json');
+// Варианты одного и того же контейнера с другим id (например, в Лабиринте) берут список у обычного.
+function containerLoot(containers, indexOf) {
+  const byKind = {};
+  const kind = (c) => c.normalizedName;
+  const lists = CONTAINER_LOOT.containers;
+  for (const c of Object.values(containers)) {
+    const own = lists[c.id];
+    if (own && (!byKind[kind(c)] || own.length > byKind[kind(c)].length)) byKind[kind(c)] = own;
+  }
+  const out = {};
+  for (const c of Object.values(containers)) {
+    const list = lists[c.id] || byKind[kind(c)];
+    if (list) out[c.id] = list.map((i) => indexOf(CONTAINER_LOOT.ids[i])).filter((i) => i >= 0);
+  }
+  return out;
+}
+
 function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
   const traderList = Object.values(traders.traders || traders);
   const outTraders = {};
@@ -278,6 +297,13 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
       for (const alt of m.altMaps || []) cfgByKey[alt] = m;
     }
   }
+  // Предметы, которые вообще встречаются в луте: точки хранят не длинные id, а номера в этом списке.
+  const lootIds = [], lootIndex = new Map();
+  const indexOf = (id) => {
+    if (!outItems[id]) return -1;
+    if (!lootIndex.has(id)) { lootIndex.set(id, lootIds.length); lootIds.push(id); }
+    return lootIndex.get(id);
+  };
   const outMaps = {};
   for (const m of Object.values(maps.maps)) {
     const cfg = cfgByKey[m.normalizedName] || cfgByKey[m.normalizedName.replace(/^night-/, '').replace(/-21$/, '').replace(/-dark$/, '')] || null;
@@ -304,12 +330,14 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
       loose: (m.lootLoose || []).filter((l) => l.position && (l.items || []).length).map((l) => {
         const ids = (l.items || []).map((i) => (typeof i === 'string' ? i : i.id)).filter((id) => outItems[id]);
         ids.sort((a, b) => (outItems[b].avg || outItems[b].base || 0) - (outItems[a].avg || outItems[a].base || 0));
-        return { position: l.position, items: ids.slice(0, 8), gs: [...new Set(ids.map((id) => outItems[id].g).filter(Boolean))] };
+        return { position: l.position, items: ids.slice(0, 8), all: ids.map(indexOf), gs: [...new Set(ids.map((id) => outItems[id].g).filter(Boolean))] };
       }).filter((l) => l.items.length),
     };
   }
   const containerNames = {};
-  for (const c of Object.values(containers)) containerNames[c.id] = c.name;
+  const containerKinds = {};
+  for (const c of Object.values(containers)) { containerNames[c.id] = c.name; containerKinds[c.id] = c.normalizedName || ''; }
+  const contLoot = containerLoot(containers, indexOf);
 
   const stations = {};
   for (const s of Object.values(hideout.hideoutStations || hideout)) {
@@ -327,7 +355,7 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
 
   const flea = items.fleaMarket || {};
   return {
-    traders: outTraders, items: outItems, tasks: outTasks, questItems, mobs, maps: outMaps, containerNames, stations,
+    traders: outTraders, items: outItems, tasks: outTasks, questItems, mobs, maps: outMaps, containerNames, containerKinds, contLoot, lootIds, stations,
     flea: { minLevel: flea.minPlayerLevel, fee: [flea.sellOfferFeeRate, flea.sellRequirementFeeRate] },
     collectorTask: '5c51aac186f77432ea65c552',
     goons: (maps.goonReports || []).slice(0, 10).map((g) => ({ map: g.map && (g.map.id || g.map), t: Number(g.timestamp) || Date.parse(g.timestamp) || null })),
