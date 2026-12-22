@@ -62,6 +62,23 @@ function parseLogEntries(text) {
   return entries;
 }
 
+// Время записи лога («2026-12-18 14:02:30.000», местное) → миллисекунды.
+const logTime = (t) => Date.parse(String(t).replace(' ', 'T')) || null;
+
+// Что сейчас с рейдом, если судить по событиям последнего запуска игры: Raid Buddy могли открыть уже посреди рейда.
+function raidFromEvents(events) {
+  const r = { phase: 'menu', scene: null, nameId: null, raidId: null, startedAt: null, loadingAt: null, endedAt: null };
+  for (const ev of events) {
+    const t = logTime(ev.time);
+    if (ev.type === 'mapLoading') Object.assign(r, { phase: 'loading', scene: ev.scene, nameId: null, raidId: null, loadingAt: t, startedAt: null, endedAt: null });
+    else if (ev.type === 'mapLoaded') Object.assign(r, { phase: 'loading', nameId: ev.nameId, raidId: ev.raidId });
+    else if (ev.type === 'raidStarted') Object.assign(r, { phase: 'raid', startedAt: t });
+    else if (ev.type === 'matchingAborted') r.phase = 'menu';
+    else if (ev.type === 'raidEnded' || (ev.type === 'backToMenu' && r.phase === 'raid')) Object.assign(r, { phase: 'menu', endedAt: t });
+  }
+  return r;
+}
+
 // Превращает запись лога в событие приложения (или null).
 function interpretEntry(e) {
   const line = e.line;
@@ -79,11 +96,14 @@ function interpretEntry(e) {
     return { type: 'mapLoaded', nameId: loc ? loc[1].trim() : null, raidId: id ? id[1] : null, time: e.time };
   }
   if (line.includes('application|GameStarted')) return { type: 'raidStarted', time: e.time };
+  // Возврат из рейда в меню. UserMatchOver после рейда приходит не всегда, а эта строка есть после каждого.
+  // Вне рейда она тоже встречается, поэтому смысл имеет только первая после GameStarted.
+  if (line.includes('application|GC mode switched to Enabled')) return { type: 'backToMenu', time: e.time };
   if (line.includes('application|Network game matching aborted') || line.includes('application|Network game matching cancelled')) {
     return { type: 'matchingAborted', time: e.time };
   }
   if (line.includes('Got notification | UserMatchOver')) {
-    return { type: 'raidEnded', location: e.json && e.json.location, time: e.time };
+    return { type: 'raidEnded', location: e.json && e.json.location, raidId: (e.json && e.json.shortId) || null, time: e.time };
   }
   if (line.includes('Got notification | ChatMessageReceived') && e.json && e.json.message) {
     const msg = e.json.message;
@@ -219,7 +239,12 @@ class GameWatcher extends EventEmitter {
     const shots = custom || auto.find(isDir) || auto[0];
     if (logsPath !== this.logsPath) {
       this.logsPath = logsPath;
-      if (logsPath) this.log(`Логи игры: ${logsPath}`);
+      this.offsets.clear(); this.pending.clear(); this.currentFolder = null;
+      if (logsPath) {
+        this.log(`Логи игры: ${logsPath}`);
+        // папку нашли (или поменяли) — подписчик сразу перечитывает историю, а не ждёт перезапуска
+        this.emit('logsPath', logsPath);
+      }
     }
     if (shots !== this.screenshotsPath) {
       this.screenshotsPath = shots;
@@ -255,30 +280,33 @@ class GameWatcher extends EventEmitter {
   }
 
   // Прочитать все старые логи (для восстановления статусов квестов) — только записи новее курсора.
+  // Заодно запоминает события последнего запуска игры (lastSession) и место, с которого читать дальше.
   replayHistory(cursor) {
+    this.lastSession = [];
     if (!this.logsPath) return [];
     const events = [];
-    for (const folder of listLogFolders(this.logsPath)) {
+    const folders = listLogFolders(this.logsPath);
+    for (const folder of folders) {
+      const newest = folder === folders[folders.length - 1];
+      if (newest) this.currentFolder = folder.full;
       const entries = [];
       for (const file of logFilesIn(folder.full)) {
-        let text = '';
-        try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
-        entries.push(...parseLogEntries(text));
+        let buf;
+        try { buf = fs.readFileSync(file); } catch { continue; }
+        const list = parseLogEntries(buf.toString('utf8'));
+        if (newest) {
+          this.offsets.set(file, buf.length);
+          const tail = list[list.length - 1];
+          if (tail && tail.partial) this.pending.set(file, list.pop().raw); else this.pending.delete(file);
+        }
+        for (const e of list) entries.push(e);
       }
       entries.sort((a, b) => a.time.localeCompare(b.time));
       for (const e of entries) {
         const ev = interpretEntry(e);
         if (!ev) continue;
+        if (newest) this.lastSession.push(ev);
         if (ev.type === 'mode' || (ev.type === 'task' && (!cursor || e.time > cursor))) events.push(ev);
-      }
-    }
-    // запомнить конец текущих файлов, чтобы дальше читать только новое
-    const folders = listLogFolders(this.logsPath);
-    const last = folders[folders.length - 1];
-    if (last) {
-      this.currentFolder = last.full;
-      for (const f of logFilesIn(last.full)) {
-        try { this.offsets.set(f, fs.statSync(f).size); } catch { /* ignore */ }
       }
     }
     return events;
@@ -328,4 +356,4 @@ class GameWatcher extends EventEmitter {
   }
 }
 
-module.exports = { GameWatcher, cleanFolderPath, normalizeScreenshotsPath, normalizeLogsPath, screenshotsCandidates, countTarkovShots, parseScreenshotName, parseLogEntries, interpretEntry, quaternionToYaw };
+module.exports = { GameWatcher, raidFromEvents, logTime, cleanFolderPath, normalizeScreenshotsPath, normalizeLogsPath, screenshotsCandidates, countTarkovShots, parseScreenshotName, parseLogEntries, interpretEntry, quaternionToYaw };

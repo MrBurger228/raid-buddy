@@ -206,8 +206,6 @@ kbd { font-family: var(--font-head); font-size: 12px; background: var(--panel3);
 .leaflet-container a.leaflet-popup-close-button { color: var(--muted); }
 .leaflet-tooltip { background: var(--panel2); color: var(--text); border: 1px solid var(--line2); box-shadow: var(--shadow); }
 .leaflet-tooltip-top:before { border-top-color: var(--line2); }
-.svg-map .hidden-layer { display: none; }
-.svg-map.off-level .base-layer { opacity: .3; }
 .map-label { color: #fff; font-family: var(--font-head); font-weight: 600; letter-spacing: .5px; text-shadow: 0 0 4px #000, 0 0 4px #000, 0 0 2px #000; white-space: nowrap; pointer-events: none; text-align: center; opacity: .9; }
 .coords { position: absolute; bottom: 12px; right: 304px; z-index: 600; background: rgba(18, 20, 15, .85); padding: 3px 9px; border-radius: 5px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .mapside.hidden ~ .coords { right: 12px; }
@@ -643,7 +641,6 @@ kbd { font-family: var(--font); font-weight: 650; background: rgba(255,255,255,.
 .layer-toggle input[type=checkbox]:checked { background: linear-gradient(135deg, var(--accent), var(--accent2)); }
 .layer-toggle input[type=checkbox]:checked::after { transform: translateX(13px); background: #fff; }
 .layer-toggle .cnt { order: 8; }
-.svg-map { filter: saturate(.72) brightness(.95); }
 @media (max-width: 1500px) { .gs input { width: 210px; } #topbar { gap: 6px; } }
 
 /* ---------- 1.4.1: телефон — нижнее меню на всю ширину, компактная шапка ----------
@@ -767,3 +764,118 @@ kbd { font: 600 11.5px/1 var(--font); padding: 2px 6px; border-radius: 5px; back
 .folder-box .muted { line-height: 1.5; }
 .warn-text { color: var(--warn); }
 .inline-btn { margin-left: 6px; padding: 3px 9px; vertical-align: middle; }
+
+/* ---------- 1.6.0: поиск лута, панель карты, связь ---------- */
+.hidden { display: none !important; }
+.sw.sq { border-radius: 28% !important; }
+#linkBar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; font-size: 13px; background: color-mix(in srgb, var(--warn) 16%, var(--bg2)); border-bottom: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); }
+#linkBar .spin { width: 15px; height: 15px; flex: none; border-radius: 50%; border: 2px solid var(--line2); border-top-color: var(--warn); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.pill.pcLink.down { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+
+/* панель карты: на ПК справа, на телефоне — шторка снизу */
+.mapwrap { overflow: hidden; }
+.mapside { padding: 0; gap: 0; overflow: hidden; }
+.mapwrap:not(.side-open) .mapside { display: none; }
+.mapwrap:not(.side-open) .zoombox, .mapwrap:not(.side-open) .coords { right: 14px; }
+.ms-grip { display: none; }
+.ms-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px; border-bottom: 1px solid var(--line); }
+.ms-head .tabs { flex: 1; flex-wrap: nowrap; min-width: 0; }
+.ms-head .tabs button { flex: 1 1 auto; justify-content: center; padding: 7px 6px; font-size: 12.5px; white-space: nowrap; gap: 5px; }
+.ms-head .cnt { font-size: 11px; background: var(--accent); color: var(--accent-ink); border-radius: 9px; padding: 0 6px; }
+.ms-body { flex: 1; overflow-y: auto; padding: 14px; overscroll-behavior: contain; }
+.mapside { width: 340px; }
+.zoombox, .coords { right: 366px; }
+.maptools { max-width: calc(100% - 420px); }
+.mapwrap:not(.side-open) .maptools { max-width: calc(100% - 80px); }
+.msr-i.none { opacity: .5; cursor: default; }
+.msr-i .padd { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; background: rgba(255,255,255,.07); flex: none; }
+.msr-i .padd.on { background: var(--accent); color: var(--accent-ink); }
+button.on[data-act=poolDel] { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent); }
+.pchips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.pchip { display: flex; align-items: center; gap: 7px; padding: 4px 4px 4px 7px; border-radius: 12px; background: rgba(255,255,255,.06); border: 1px solid var(--line2); max-width: 100%; }
+.pchip > span { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+.pchip b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pchip small { font-size: 11px; color: var(--muted); }
+.pchip.none { border-style: dashed; } .pchip.none small { color: var(--warn); }
+.pchip button { padding: 6px; border: 0; background: transparent; box-shadow: none; color: var(--muted); }
+.legend-bar { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); margin-top: 14px; }
+.legend-bar i { flex: 1; height: 8px; border-radius: 5px; }
+.ck { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; padding: 3px 0; }
+.chance { font-size: 11.5px; font-weight: 650; white-space: nowrap; padding: 2px 8px; border-radius: 8px; color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); }
+.fp + .fp { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.leaflet-popup-content .fp .loose-list { min-width: 210px; }
+.stops { display: flex; flex-direction: column; gap: 4px; }
+.stop-i { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 8px; border-radius: 11px; background: rgba(255,255,255,.035); cursor: pointer; }
+.stop-i:hover { background: rgba(255,255,255,.07); }
+.stop-i .grow, .route-bar .grow { display: flex; flex-direction: column; line-height: 1.25; }
+.stop-i b { font-size: 13px; } .stop-i small, .route-bar small { color: var(--muted); font-size: 11.5px; }
+.stop-i .n, .route-bar .n { width: 25px; height: 25px; flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 750; font-size: 12.5px; color: #0d0e0b; }
+.stop { width: 28px; height: 28px; border-radius: 50% 50% 50% 4px; transform: rotate(-45deg); background: var(--c); border: 2px solid #0b0d10; display: grid; place-items: center; box-shadow: 0 3px 8px rgba(0,0,0,.6); }
+.stop span { transform: rotate(45deg); color: #0d0e0b; font-weight: 800; font-size: 13px; }
+.stop.next { outline: 3px solid #fff; }
+.route-bar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 620; display: flex; align-items: center; gap: 10px; width: min(430px, calc(100% - 28px)); padding: 9px 10px 9px 12px;
+  background: rgba(14,17,21,.94); border: 1px solid var(--line2); border-radius: 16px; box-shadow: var(--shadow); }
+.route-bar .grow { cursor: pointer; }
+.mapwrap.has-route .map-empty { bottom: 84px; }
+/* активные задания и быстрая отметка */
+.qchip.click { cursor: pointer; }
+.only-m { display: none; }
+.back { transform: rotate(180deg); }
+.qtraders { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.qtraders button { padding: 5px 11px 5px 6px; font-size: 13px; }
+.qtraders button:first-child { padding-left: 11px; }
+.qtraders img { width: 24px; height: 24px; border-radius: 7px; object-fit: cover; }
+.qtraders button.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 50%, transparent); color: var(--accent); }
+.qmark { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 6px; }
+.qm { justify-content: flex-start; text-align: left; padding: 10px 12px; gap: 12px; min-height: 52px; white-space: normal; }
+.qm .grow { display: flex; flex-direction: column; line-height: 1.3; }
+.qm small { color: var(--muted); font-weight: 450; font-size: 12px; }
+.qm .box { width: 24px; height: 24px; border-radius: 8px; border: 1.5px solid var(--line2); display: grid; place-items: center; flex: none; }
+.qm.active { border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: var(--accent-soft); }
+.qm.active .box { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
+.qm.locked { opacity: .6; }
+
+/* схема карты: сохраняем пропорции, двигаем отдельным слоем видеокарты */
+.schema-img { object-fit: contain; }
+.leaflet-schema-pane, .leaflet-schemaBase-pane { will-change: transform; }
+.schema-img.under { opacity: 0; }
+
+/* Размытие фона под плавающими панелями — самое тяжёлое, что было на карте: его пересчитывают на каждый кадр движения */
+.maptools select, .maptools button, .floors button, .zoombox button, .mapside, .coords, .map-empty, .leaflet-popup-content-wrapper, .leaflet-popup-tip { backdrop-filter: none; }
+.maptools select, .maptools button:not(.on), .floors button:not(.on), .zoombox button { background: rgba(14,17,21,.93); }
+.mapside { background: #0e1115; }
+@media (pointer: coarse) { :root { --blur: none; } .modal-back { backdrop-filter: none; } }
+
+@media (max-width: 760px) {
+  .mapside { top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: 68%; height: auto; border-radius: 20px 20px 0 0; border-width: 1px 0 0; animation: sheetUp .22s var(--ease); transition: transform .18s; }
+  @keyframes sheetUp { from { transform: translateY(40%); opacity: .4; } to { transform: none; opacity: 1; } }
+  .ms-grip { display: grid; place-items: center; height: 22px; cursor: pointer; touch-action: none; }
+  .ms-grip span { width: 44px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.25); }
+  .ms-head { padding: 0 10px 8px; touch-action: none; }
+  .ms-head .icon-btn { width: 42px; height: 42px; flex: none; }
+  .ms-head .tabs button { min-height: 38px; }
+  .ms-body { padding: 12px 12px calc(16px + env(safe-area-inset-bottom)); }
+  .ms-body button.small { min-height: 38px; }
+  .ms-body .search input, .ms-body select { min-height: 44px; font-size: 16px; } /* меньше 16px — телефон сам приближает страницу */
+  .msr { max-height: none; } .msr-i { padding: 7px 6px; min-height: 44px; font-size: 14px; }
+  .msr-i .padd { width: 34px; height: 34px; }
+  .layer-toggle { min-height: 42px; }
+  .stop-i { min-height: 50px; } .stop-i .icon-btn { width: 42px; height: 42px; }
+  .pchip button { padding: 10px; }
+  .ck { min-height: 40px; margin-right: 6px; }
+  .maptools, .mapwrap:not(.side-open) .maptools { max-width: none; right: 10px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 8px; }
+  .maptools::-webkit-scrollbar { display: none; }
+  .maptools > * { flex: none; min-height: 42px; } .maptools select { width: 118px; min-width: 0; text-overflow: ellipsis; }
+  .maptools button { padding: 0 12px; }
+  .maptools .t2 { display: none; } .only-m { display: inline; }
+  .mapwrap.side-open .floors, .mapwrap.side-open .zoombox, .mapwrap.side-open .route-bar, .mapwrap.side-open .map-empty { display: none; }
+  .mapwrap .zoombox, .mapwrap:not(.side-open) .zoombox { right: 10px; bottom: 16px; }
+  .zoombox button { width: 46px; height: 46px; justify-content: center; }
+  .floors button { min-height: 38px; }
+  .route-bar { bottom: 12px; width: calc(100% - 20px); }
+  .route-bar button { min-height: 44px; } .route-bar .icon-btn { width: 44px; justify-content: center; }
+  .mapwrap.has-route .zoombox { bottom: 88px; } .mapwrap.has-route .floors { bottom: 88px; }
+  .map-empty { bottom: 74px; width: calc(100% - 90px); left: 14px; transform: none; font-size: 12.5px; }
+  .qmark { grid-template-columns: 1fr; }
+}
