@@ -24,6 +24,8 @@
 
 Содержимое контейнеров (`src/data/container-loot.json`) и условия выходов (`src/extracts.js`) — из [Escape from Tarkov Wiki](https://escapefromtarkov.fandom.com), лицензия данных [CC BY-NC-SA](https://creativecommons.org/licenses/by-nc-sa/3.0/). Обновить: `node tools/update-container-loot.js`.
 
+Как часто контейнеры стоят на своих местах (`src/data/container-spawn.json`) — средние значения по статистике [Single Player Tarkov](https://github.com/sp-tarkov/server-csharp), лицензия [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Обновить: `node tools/update-container-spawn.js`.
+
 ## Запуск
 
 Готовая сборка: распакуйте архив и запустите `RaidBuddy.exe`.

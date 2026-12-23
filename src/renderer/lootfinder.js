@@ -6,9 +6,10 @@ const LootFinder = (() => {
   // Точных процентов разработчики игры не публикуют, поэтому шанс — оценка:
   //  * известно, что именно может лежать в точке (tarkov.dev) и в контейнере (вики). Чем короче список, тем выше шанс;
   //  * дорогие предметы попадаются реже дешёвых — вес предмета падает с ценой;
-  //  * контейнер почти всегда на месте, и в нём несколько предметов, а лут на полу появляется не каждый рейд.
+  //  * контейнер стоит на месте не в каждом рейде (contP — как часто, по типу и карте), но в нём несколько предметов;
+  //  * лут на полу тоже появляется не каждый рейд.
   const LOOSE_ACTIVE = 0.35;
-  const CONT_ACTIVE = 0.8;
+  const CONT_ACTIVE = 0.4; // если для карты нет статистики
   const ROLLS = {
     jacket: 1, drawer: 1, 'cash-register': 1, 'pc-block': 1, 'grenade-box': 2, 'wooden-ammo-box': 2, medcase: 2, medbag: 2, safe: 2,
     toolbox: 2, 'duffle-bag': 2, 'plastic-suitcase': 2, 'weapon-box': 2,
@@ -38,6 +39,9 @@ const LootFinder = (() => {
     return index(B).num.has(id);
   }
 
+  // Как часто контейнер этого типа стоит на месте: 1 — всегда, null — неизвестно.
+  const present = (m, cid) => (m && m.contP && m.contP[cid] !== undefined ? m.contP[cid] : null);
+
   // Все места на карте, где может быть хоть что-то из ids. chance — оценка «найдётся хотя бы один из них».
   function points(B, mapId, ids, { loose = true, containers = true } = {}) {
     const m = B.maps[mapId];
@@ -60,7 +64,7 @@ const LootFinder = (() => {
       for (const [cid, c] of Object.entries(ix.cont)) {
         const hit = want.filter(([, n]) => c.set.has(n));
         if (!hit.length) continue;
-        const p = (share) => CONT_ACTIVE * (1 - (1 - share) ** c.rolls);
+        const p = (share) => (present(m, cid) ?? CONT_ACTIVE) * (1 - (1 - share) ** c.rolls);
         byType[cid] = {
           items: hit.map(([id, n]) => ({ id, p: p(ix.w[n] / c.total) })).sort((a, b) => b.p - a.p),
           chance: p(Math.min(1, hit.reduce((s, [, n]) => s + ix.w[n], 0) / c.total)),
@@ -154,7 +158,7 @@ const LootFinder = (() => {
     }).filter((x) => x.count).sort((a, b) => b.score - a.score);
   }
 
-  return { points, scale, color, level, stops, route, rankMaps, known, either, dist, keyOf, pathLen };
+  return { points, present, scale, color, level, stops, route, rankMaps, known, either, dist, keyOf, pathLen };
 })();
 
 if (typeof module !== 'undefined') module.exports = LootFinder;
