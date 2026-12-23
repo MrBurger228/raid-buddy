@@ -409,10 +409,22 @@ const MapView = (() => {
     img.src = '/api/tile?url=' + encodeURIComponent(L.Util.template(src, { z, x, y }));
     img.decode().then(() => res(img), () => res(null)); // decode распаковывает картинку в стороне и не дёргает карту
   });
-  // Квадраты рисуем по одному в свободное время, чтобы карта при этом двигалась плавно
-  const idle = window.requestIdleCallback ? (fn) => requestIdleCallback(fn, { timeout: 400 }) : (fn) => setTimeout(fn, 16);
-  let drawing = Promise.resolve();
-  const inTurn = (fn) => { drawing = drawing.then(() => new Promise((next) => { idle(() => { try { fn(); } finally { next(); } }); })); };
+  // Квадраты рисуем понемногу между кадрами, чтобы карта двигалась плавно. Сначала те, что нужны на текущем масштабе.
+  const queue = [];
+  let queued = false;
+  function drawNext() {
+    const t = performance.now();
+    while (queue.length && performance.now() - t < 10) {
+      const i = queue.findIndex((q) => q.now());
+      try { queue.splice(Math.max(0, i), 1)[0].draw(); } catch (err) { console.warn('Снимок этажа:', err); }
+    }
+    queued = queue.length > 0;
+    if (queued) setTimeout(drawNext, 12);
+  }
+  function inTurn(now, draw) {
+    queue.push({ now, draw });
+    if (!queued) { queued = true; setTimeout(drawNext, 0); }
+  }
   // Снимок крупнее, чем он есть, не сделать, но мыло убрать можно: стены на снимке прозрачные, и их край
   // делаем снова резким, а рисунку внутри возвращаем контраст мелких деталей. up — во сколько раз растянули.
   function sharpen(c, up) {
@@ -435,7 +447,7 @@ const MapView = (() => {
       const q = (window.devicePixelRatio || 1) > 1.1 ? 2 : 1, size = n * q; // на плотном экране берём снимок вдвое подробнее
       const z = Math.min(native, at.z + q - 1), f = 2 ** (z - at.z), jobs = [];
       for (let i = 0; i < Math.max(1, f); i++) for (let j = 0; j < Math.max(1, f); j++) jobs.push(loadTile(src, z, Math.floor(at.x * f) + i, Math.floor(at.y * f) + j).then((img) => ({ img, i, j })));
-      Promise.all(jobs).then((parts) => inTurn(() => {
+      Promise.all(jobs).then((parts) => inTurn(() => at.z === this._tileZoom, () => {
         if (!tile.parentNode || !parts.some((p) => p.img)) { done(null, tile); return; } // квадрат уже уехал с экрана или снимка нет
         const up = Math.max(1, size / f / parts.find((p) => p.img).img.naturalWidth), blurry = up > 1.05;
         const full = size + q; // на пиксель шире соседа: иначе при дробном масштабе между квадратами видны щели
