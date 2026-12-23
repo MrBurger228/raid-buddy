@@ -16,7 +16,7 @@ const ui = {
   ammo: { caliber: '', sort: 'pen' },
   overview: { map: null },
   map: { mapId: null, layers: null, floor: null, side: window.innerWidth > 760, tab: 'loot', follow: true, focus: null, q: '', views: {} },
-  loot: { q: '', loose: true, cont: true, all: false, route: false, count: 8, on: true, done: {}, raidId: null },
+  loot: { q: '', loose: true, cont: true, all: false, route: false, count: 8, on: true, at: null, done: {} },
   quick: { q: '' },
 };
 
@@ -174,7 +174,7 @@ function buildNeed() {
 // ---------- карта: дерево отрисовки ----------
 const MapView = (() => {
   let map = null, mapId = null, cfg = null, schema = null, baseTiles = null, floorTiles = null;
-  let groups = {}, playerMarker = null, markersMeta = [], canvas = null, squadMeta = [], dots = [], labels = [], lootPerFloor = {}, lootedAt = null, rooms = null;
+  let groups = {}, playerMarker = null, markersMeta = [], canvas = null, squadMeta = [], dots = [], labels = [], lootPerFloor = {}, rooms = null;
   let counts = {}, sidx = [], contLayers = [], ruler = null, finder = null;
   // [ключ, название, цвет, включён по умолчанию, раздел]
   const LAYERS = [
@@ -376,40 +376,20 @@ const MapView = (() => {
       img.onerror = () => toast('Не удалось показать схему карты');
       img.src = this.url(floor, faded);
     }
-    // Маска: где на схеме здания (groups — id групп в SVG). Canvas в координатах viewBox, k — точек на единицу.
+    // Контуры зданий (groups — id групп в SVG) и быстрый ответ «есть ли здания в этом квадрате»
     mask(groups) {
-      const root = this.doc.cloneNode(true), ns = 'http://www.w3.org/2000/svg';
-      const keep = groups.map((id) => root.querySelector('#' + id)).filter(Boolean);
-      if (!keep.length) return Promise.resolve(null);
-      root.replaceChildren(...keep);
-      const style = document.createElementNS(ns, 'style');
-      style.textContent = '*{fill:#fff!important;stroke:none!important;filter:none!important}';
-      root.prepend(style);
-      const k = (L.Browser.mobile ? 2048 : 4096) / Math.max(this.vb[2], this.vb[3]);
-      root.setAttribute('viewBox', this.vb.join(' ')); root.setAttribute('width', this.vb[2] * k); root.setAttribute('height', this.vb[3] * k);
-      const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(root)], { type: 'image/svg+xml' }));
-      return new Promise((res) => {
-        const img = new Image();
-        img.onload = () => {
-          const c = document.createElement('canvas');
-          c.width = Math.round(this.vb[2] * k); c.height = Math.round(this.vb[3] * k);
-          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-          URL.revokeObjectURL(url);
-          // уменьшенная копия отвечает на вопрос «есть ли здесь здания», не читая точки большой картинки
-          const q = 16, w = Math.ceil(c.width / q), h = Math.ceil(c.height / q), small = document.createElement('canvas');
-          small.width = w; small.height = h;
-          const g = small.getContext('2d', { willReadFrequently: true });
-          g.drawImage(c, 0, 0, c.width / q, c.height / q);
-          const px = g.getImageData(0, 0, w, h).data;
-          const any = (x, y, n) => {
-            for (let j = Math.max(0, Math.floor(y / q)); j <= Math.min(h - 1, (y + n) / q); j++) for (let i = Math.max(0, Math.floor(x / q)); i <= Math.min(w - 1, (x + n) / q); i++) if (px[(j * w + i) * 4 + 3]) return true;
-            return false;
-          };
-          res({ c, k, any });
-        };
-        img.onerror = () => { URL.revokeObjectURL(url); res(null); };
-        img.src = url;
-      });
+      const paths = groups.flatMap((id) => [...this.doc.querySelectorAll('#' + id + ' path')]).map((p) => new Path2D(p.getAttribute('d')));
+      if (!paths.length) return null;
+      const k = 256 / Math.max(this.vb[2], this.vb[3]), w = Math.ceil(this.vb[2] * k), h = Math.ceil(this.vb[3] * k);
+      const g = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true });
+      g.setTransform(k, 0, 0, k, -this.vb[0] * k, -this.vb[1] * k);
+      for (const p of paths) g.fill(p);
+      const px = g.getImageData(0, 0, w, h).data;
+      const any = (x, y, size) => {
+        for (let j = Math.max(0, Math.floor(y * k)); j <= Math.min(h - 1, (y + size) * k); j++) for (let i = Math.max(0, Math.floor(x * k)); i <= Math.min(w - 1, (x + size) * k); i++) if (px[(j * w + i) * 4 + 3]) return true;
+        return false;
+      };
+      return { paths, any };
     }
     // Прямоугольник, который схема занимает на экране при масштабе z (внутри area она вписана с сохранением пропорций)
     rect(z) {
@@ -424,35 +404,74 @@ const MapView = (() => {
   // На части карт в схеме здания залиты сплошным: планов комнат в ней нет. Зато у tarkov.dev есть снимки этажей
   // в разрезе — те же, что в режиме «Спутник». Берём из них только то, что внутри зданий, и кладём поверх схемы.
   const ROOM_GROUPS = { interchange: ['Structure', 'Garage', 'Buildings'], reserve: ['Buildings'], woods: ['Buildings'] };
+  const loadTile = (src, z, x, y) => new Promise((res) => {
+    const img = new Image();
+    img.src = '/api/tile?url=' + encodeURIComponent(L.Util.template(src, { z, x, y }));
+    img.decode().then(() => res(img), () => res(null)); // decode распаковывает картинку в стороне и не дёргает карту
+  });
+  // Квадраты рисуем по одному в свободное время, чтобы карта при этом двигалась плавно
+  const idle = window.requestIdleCallback ? (fn) => requestIdleCallback(fn, { timeout: 400 }) : (fn) => setTimeout(fn, 16);
+  let drawing = Promise.resolve();
+  const inTurn = (fn) => { drawing = drawing.then(() => new Promise((next) => { idle(() => { try { fn(); } finally { next(); } }); })); };
+  // Снимок крупнее, чем он есть, не сделать, но мыло убрать можно: стены на снимке прозрачные, и их край
+  // делаем снова резким, а рисунку внутри возвращаем контраст мелких деталей. up — во сколько раз растянули.
+  function sharpen(c, up) {
+    const w = c.width, h = c.height, soft = Object.assign(document.createElement('canvas'), { width: w, height: h });
+    const s = soft.getContext('2d', { willReadFrequently: true });
+    s.filter = `blur(${up * 0.7}px)`; s.drawImage(c, 0, 0);
+    const g = c.getContext('2d'), a = g.getImageData(0, 0, w, h), d = a.data, b = s.getImageData(0, 0, w, h).data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (!d[i + 3]) continue;
+      for (let j = i; j < i + 3; j++) d[j] += (d[j] - b[j]) * 0.9;
+      d[i + 3] = (d[i + 3] - 128) * up * 1.6 + 128;
+    }
+    g.putImageData(a, 0, 0);
+  }
   const RoomTiles = L.GridLayer.extend({
     createTile(at, done) {
-      const n = this.getTileSize().x, tile = document.createElement('canvas');
-      tile.width = tile.height = n;
-      const { mask, src } = this.options, g = tile.getContext('2d');
-      if (mask) {
-        const r = schema.rect(at.z), k = mask.k / r.s, x = (at.x * n - r.x) * k, y = (at.y * n - r.y) * k;
-        if (!mask.any(x, y, n * k)) { setTimeout(() => done(null, tile), 0); return tile; } // зданий здесь нет — картинку не качаем
-        g.drawImage(mask.c, x, y, n * k, n * k, 0, 0, n, n);
-        g.globalCompositeOperation = 'source-in';
-      }
-      const img = new Image();
-      img.onload = () => {
-        g.filter = 'saturate(.45) brightness(1.55)'; // снимки тёмные и пёстрые, а схема светлая и спокойная
-        g.drawImage(img, 0, 0, n, n); done(null, tile);
-      };
-      img.onerror = () => { g.clearRect(0, 0, n, n); done(null, tile); };
-      img.src = L.Util.template(src, at);
+      const n = this.getTileSize().x, tile = document.createElement('canvas'), { mask, src, native } = this.options;
+      const box = mask && schema.rect(at.z);
+      if (mask && !mask.any((at.x * n - box.x) / box.s + schema.vb[0], (at.y * n - box.y) / box.s + schema.vb[1], n / box.s)) { setTimeout(() => done(null, tile), 0); return tile; } // зданий здесь нет — снимок не качаем
+      const q = (window.devicePixelRatio || 1) > 1.1 ? 2 : 1, size = n * q; // на плотном экране берём снимок вдвое подробнее
+      const z = Math.min(native, at.z + q - 1), f = 2 ** (z - at.z), jobs = [];
+      for (let i = 0; i < Math.max(1, f); i++) for (let j = 0; j < Math.max(1, f); j++) jobs.push(loadTile(src, z, Math.floor(at.x * f) + i, Math.floor(at.y * f) + j).then((img) => ({ img, i, j })));
+      Promise.all(jobs).then((parts) => inTurn(() => {
+        if (!tile.parentNode || !parts.some((p) => p.img)) { done(null, tile); return; } // квадрат уже уехал с экрана или снимка нет
+        const up = Math.max(1, size / f / parts.find((p) => p.img).img.naturalWidth), blurry = up > 1.05;
+        const full = size + q; // на пиксель шире соседа: иначе при дробном масштабе между квадратами видны щели
+        const pic = Object.assign(document.createElement('canvas'), { width: full, height: full }), p = pic.getContext('2d', { willReadFrequently: blurry });
+        p.imageSmoothingQuality = 'high';
+        p.filter = 'saturate(.45) brightness(1.55)'; // снимки тёмные и пёстрые, а схема светлая и спокойная
+        for (const { img, i, j } of parts) {
+          if (!img) continue;
+          if (f >= 1) { p.drawImage(img, i * size / f, j * size / f, size / f, size / f); } else {
+            const part = img.naturalWidth * f; // нужен только кусок снимка
+            p.drawImage(img, (at.x * f % 1) * img.naturalWidth, (at.y * f % 1) * img.naturalWidth, part, part, 0, 0, size, size);
+          }
+        }
+        p.filter = 'none';
+        p.drawImage(pic, size - 1, 0, 1, size, size, 0, q, size); p.drawImage(pic, 0, size - 1, full, 1, 0, size, full, q);
+        if (blurry) sharpen(pic, up);
+        tile.width = tile.height = full; tile.style.width = tile.style.height = n + 1 + 'px';
+        const g = tile.getContext('2d');
+        if (mask) {
+          const k = box.s * q;
+          g.setTransform(k, 0, 0, k, (box.x - at.x * n) * q - schema.vb[0] * k, (box.y - at.y * n) * q - schema.vb[1] * k);
+          for (const path of mask.paths) g.fill(path);
+          g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-in';
+        }
+        g.drawImage(pic, 0, 0);
+        done(null, tile);
+      }));
       return tile;
     },
   });
   const roomTiles = (src, mask = null) => new RoomTiles({
-    src, mask, pane: 'rooms', tileSize: cfg.tileSize || 256, bounds: getBounds(cfg.bounds), maxZoom: Math.max(7, cfg.maxZoom), maxNativeZoom: cfg.maxZoom,
+    src, mask, native: cfg.maxZoom, keepBuffer: 1, pane: 'rooms', tileSize: cfg.tileSize || 256, bounds: getBounds(cfg.bounds), maxZoom: Math.max(7, cfg.maxZoom),
   }).addTo(map);
   function roomsBuild(id) {
-    const groups = ROOM_GROUPS[B.maps[id].nn];
-    if (!groups || !cfg.tilePath) return;
-    const own = schema;
-    own.mask(groups).then((mask) => { if (mask && map && schema === own) { rooms = roomTiles(cfg.tilePath, mask); rooms.bringToBack(); roomsFade(); } });
+    const groups = ROOM_GROUPS[B.maps[id].nn], mask = groups && cfg.tilePath && schema.mask(groups);
+    if (mask) { rooms = roomTiles(cfg.tilePath, mask); rooms.bringToBack(); roomsFade(); }
   }
   // На чужом этаже земля приглушена; если этаж нарисован в самой схеме, комнаты земли закрыли бы его — прячем
   function roomsFade() {
@@ -661,7 +680,7 @@ const MapView = (() => {
     const host = $('#leaflet');
     if (schema) schema.free();
     if (map) { map.remove(); map = null; }
-    groups = {}; markersMeta = []; dots = []; labels = []; lootPerFloor = {}; lootedAt = null; rooms = null; playerMarker = null; schema = null; baseTiles = null; floorTiles = null;
+    groups = {}; markersMeta = []; dots = []; labels = []; lootPerFloor = {}; rooms = null; playerMarker = null; schema = null; baseTiles = null; floorTiles = null;
     counts = {}; sidx = []; ruler = null; finder = null;
     const ctypes = {};
     for (const c of (m && m.containers) || []) ctypes[c.c] = (ctypes[c.c] || 0) + 1;
@@ -850,15 +869,17 @@ const MapView = (() => {
     const l = (B.maps[mapId].locks || []).find((k) => LootFinder.dist(k.position, p) < 6 && Math.abs((k.position.y || 0) - (p.y || 0)) < 2.5);
     return l ? item(l.key).n : '';
   }
-  const lastPos = () => ((S.raid.positions || []).filter((x) => !x.mapId || mapGroup(mapId).includes(x.mapId)).slice(-1)[0] || {}).position || null;
+  const lastSeen = () => (S.raid.positions || []).filter((x) => !x.mapId || mapGroup(mapId).includes(x.mapId)).slice(-1)[0] || {};
+  const lastPos = () => lastSeen().position || null;
+  const lastPosTime = () => lastSeen().time || 0;
 
   // Маршрут: пронумерованные остановки от вашей последней позиции.
   function routeBuild() {
     if (!finder) return;
     const left = finder.pts.filter((x) => !ui.loot.done[LootFinder.keyOf(x.p)]);
     // облутали остановку — значит, вы уже там, пока не придёт новая позиция
-    const at = lootedAt && ui.loot.done[LootFinder.keyOf(lootedAt.p)] && lootedAt.seen === lastPos();
-    const from = at ? lootedAt.p : lastPos();
+    const at = ui.loot.at, there = at && ui.loot.done[LootFinder.keyOf(at.p)] && at.seen === lastPosTime();
+    const from = there ? at.p : lastPos();
     finder.route = LootFinder.route(LootFinder.stops(left, floorFor), from, ui.loot.count, floorFor);
     finder.from = from;
     routeDraw();
@@ -894,7 +915,7 @@ const MapView = (() => {
     routeFit();
   }
   function lootDone(keys, at) {
-    if (at) lootedAt = { p: at, seen: lastPos() };
+    if (at) ui.loot.at = { p: at, seen: lastPosTime() };
     for (const k of keys) ui.loot.done[k] = 1;
     lootSave();
     map.closePopup();
@@ -1310,23 +1331,29 @@ function sheetSwipe() {
 // ---------- поиск лута ----------
 const lootIds = () => Object.keys((S && S.progress.pool) || {}).filter((id) => B.items[id]);
 const lootOn = () => ui.loot.on && lootIds().length > 0;
-(function lootLoad() {
-  try { const v = JSON.parse(localStorage.getItem('rb_loot') || '{}'); for (const k of ['loose', 'cont', 'all', 'route', 'count', 'on', 'done', 'raidId']) if (v[k] !== undefined) ui.loot[k] = v[k]; } catch { /* пусто */ }
-})();
-function lootSave() { const { q, ...v } = ui.loot; localStorage.setItem('rb_loot', JSON.stringify(v)); }
-// в новом рейде лут снова на местах — отметки «уже был» сбрасываем
-function lootNewRaid() {
-  const id = S.raid.loadingAt || null;
-  if (!id || id === ui.loot.raidId) return false;
-  const had = Object.keys(ui.loot.done).length > 0;
-  ui.loot.raidId = id; ui.loot.done = {}; lootSave();
-  return had;
+// Поиск лута общий для компьютера и телефона: список, маршрут, настройки и отметки «облутал» хранит программа на ПК.
+const LOOT_KEYS = { on: true, route: false, count: 8, loose: true, cont: true, all: false, at: null };
+function lootPull() {
+  const p = S.progress;
+  for (const [k, def] of Object.entries(LOOT_KEYS)) ui.loot[k] = p.loot && p.loot[k] !== undefined ? p.loot[k] : def;
+  ui.loot.done = { ...p.lootDone };
+}
+const lootKey = () => JSON.stringify([lootIds(), Object.keys(LOOT_KEYS).map((k) => ui.loot[k]), Object.keys(ui.loot.done)]);
+// Отправляет на ПК только то, что изменилось; extra — другие отметки тем же запросом.
+function lootSave(extra = []) {
+  const was = S.progress.loot || {}, done = S.progress.lootDone || {}, ops = [...extra];
+  for (const [k, def] of Object.entries(LOOT_KEYS)) if (JSON.stringify(was[k] === undefined ? def : was[k]) !== JSON.stringify(ui.loot[k])) ops.push({ section: 'loot', key: k, value: ui.loot[k] });
+  for (const k of Object.keys(ui.loot.done)) if (!done[k]) ops.push({ section: 'lootDone', key: k, value: 1 });
+  for (const k of Object.keys(done)) if (!ui.loot.done[k]) ops.push({ section: 'lootDone', key: k, value: null });
+  if (!ops.length) return Promise.resolve();
+  if (!extra.length) poolSeen = lootKey(); // этот экран уже показывает новое — перерисовывать по ответу не нужно
+  return setProgress(ops).catch(() => { lootPull(); if (view === 'map' && MapView.alive()) MapView.finderRefresh(); });
 }
 function poolSet(ids, on) {
   const ops = ids.filter((id) => !!S.progress.pool[id] !== on).map((id) => ({ section: 'pool', key: id, value: on || null }));
-  if (on) { ui.loot.on = true; lootSave(); }
-  if (!ops.length) { MapView.alive() && MapView.finderRefresh(); return Promise.resolve(); }
-  return setProgress(ops);
+  if (on) ui.loot.on = true;
+  if (!ops.length && MapView.alive()) MapView.finderRefresh();
+  return lootSave(ops);
 }
 // Что нужно прямо сейчас: активные квесты и следующий уровень модулей убежища.
 function lootNeedNow() {
@@ -2302,10 +2329,10 @@ function rerenderKeepFocus() {
 
 let poolSeen = '';
 function onProgress() {
-  buildNeed();
+  buildNeed(); lootPull();
   if (view === 'map' && MapView.alive()) {
     MapView.refreshQuests(); renderMapInfo();
-    const p = lootIds().join(); // список поиска мог поменяться и на другом устройстве
+    const p = lootKey(); // поиск мог поменяться и на другом устройстве
     if (p !== poolSeen) { poolSeen = p; MapView.finderRefresh(); }
     renderNav();
   } else render();
@@ -2563,7 +2590,7 @@ const Link = (() => {
     if (modeChanged || (S.dataRev && B.updated && S.dataRev !== B.updated)) {
       try { B = await api('/api/bundle?mode=' + (S.settings.gameMode || 'regular'), null, 60000); } catch { /* останутся прежние данные */ }
     } else if (['progress', 'raid', 'settings', 'squad', 'status'].every(same)) { renderTop(); return; }
-    lootNewRaid(); buildNeed();
+    lootPull(); buildNeed();
     const moved = S.raid.mapId && S.raid.mapId !== old.raid.mapId;
     if (view === 'map' && moved) { ui.map.mapId = S.raid.mapId; ui.map.floor = null; }
     if (view === 'map' && MapView.alive() && !moved && !modeChanged) {
@@ -2610,8 +2637,7 @@ const EVENTS = {
     const mapChanged = r.mapId && r.mapId !== S.raid.mapId;
     S.raid = r;
     if (QUICK) return;
-    const fresh = lootNewRaid();
-    if (mapChanged && view === 'map') { ui.map.mapId = r.mapId; ui.map.floor = null; render(); } else if (view === 'map' && MapView.alive()) { renderTop(); if (fresh) MapView.finderRefresh(); MapView.drawPlayer(false); } else render();
+    if (mapChanged && view === 'map') { ui.map.mapId = r.mapId; ui.map.floor = null; render(); } else if (view === 'map' && MapView.alive()) { renderTop(); MapView.drawPlayer(false); } else render();
   },
   progress: (d) => { S.progress = d.progress; onProgress(); },
   status: (st) => {
@@ -2660,7 +2686,7 @@ const EVENTS = {
   const h = location.hash.slice(1);
   if (!QUICK && NAV.some((n) => n[0] === h)) view = h;
   await loadBundle();
-  lootNewRaid();
+  lootPull();
   buildNeed();
   initGlobalSearch();
   render();

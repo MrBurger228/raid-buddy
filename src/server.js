@@ -159,6 +159,10 @@ function createHandler(ctx, { requireToken }) {
       if (p.startsWith('/api/prices/')) {
         return send(req, res, 200, await ctx.priceHistory(p.slice(12)));
       }
+      if (p === '/api/tile') {
+        const png = await ctx.tile(url.searchParams.get('url'));
+        return png ? send(req, res, 200, png, 'image/png', { 'Cache-Control': 'private, max-age=604800' }) : send(req, res, 404, { error: 'нет снимка' });
+      }
       if (p === '/api/svg') {
         const svg = await ctx.svg(url.searchParams.get('url'));
         return send(req, res, 200, svg, 'image/svg+xml');

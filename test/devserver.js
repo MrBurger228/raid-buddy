@@ -2,7 +2,8 @@
 // С настоящими данными tarkov.dev (нужен интернет): node test/devserver.js [порт] --real
 const path = require('path');
 const { createHandler, listen } = require('../src/server');
-const { DEFAULT_SETTINGS, emptyProgress } = require('../src/store');
+const { DEFAULT_SETTINGS, emptyProgress, applyOps } = require('../src/store');
+const { createTiles } = require('../src/tiles');
 const fx = require('./fixture');
 
 let bundle = fx.bundle();
@@ -50,7 +51,8 @@ const ctx = {
     return { ok: true, squad };
   },
   state: () => ({ squad, settings, progress, raid, status: devStatus(), logs: ['тест'], remote: !!process.env.REMOTE }),
-  patchProgress: (b) => { for (const op of b.ops || []) { if (op.value == null || op.value === false) delete progress[op.section][op.key]; else progress[op.section][op.key] = op.value; } return { ok: true, progress }; },
+  patchProgress: (b) => { applyOps(progress, b.ops); broadcast('progress', { progress }); return { ok: true, progress }; },
+  tile: createTiles(path.join(require('os').tmpdir(), 'rb-devcache', 'tiles')),
   patchSettings: async (b) => { Object.assign(settings, b); return { ok: true, settings }; },
   refresh: async () => {},
   priceHistory: async () => Array.from({ length: 40 }, (_, i) => ({ timestamp: Date.now() - (40 - i) * 8 * 3600e3, price: 200000 + Math.sin(i / 3) * 15000, priceMin: 180000 })),
