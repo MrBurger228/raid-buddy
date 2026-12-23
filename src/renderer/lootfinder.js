@@ -10,6 +10,8 @@ const LootFinder = (() => {
   //  * лут на полу тоже появляется не каждый рейд.
   const LOOSE_ACTIVE = 0.35;
   const CONT_ACTIVE = 0.4; // если для карты нет статистики
+  // Комнаты под ключ (вики): предмет назван прямо — почти наверняка; «возможен» или место появления — иногда.
+  const ROOM_SURE = 0.85, ROOM_MAY = 0.15;
   const ROLLS = {
     jacket: 1, drawer: 1, 'cash-register': 1, 'pc-block': 1, 'grenade-box': 2, 'wooden-ammo-box': 2, medcase: 2, medbag: 2, safe: 2,
     toolbox: 2, 'duffle-bag': 2, 'plastic-suitcase': 2, 'weapon-box': 2,
@@ -43,7 +45,7 @@ const LootFinder = (() => {
   const present = (m, cid) => (m && m.contP && m.contP[cid] !== undefined ? m.contP[cid] : null);
 
   // Все места на карте, где может быть хоть что-то из ids. chance — оценка «найдётся хотя бы один из них».
-  function points(B, mapId, ids, { loose = true, containers = true } = {}) {
+  function points(B, mapId, ids, { loose = true, containers = true, rooms = true } = {}) {
     const m = B.maps[mapId];
     if (!m || !ids.length) return [];
     const ix = index(B);
@@ -73,6 +75,17 @@ const LootFinder = (() => {
       for (const c of m.containers || []) {
         const t = byType[c.c];
         if (t) out.push({ kind: 'cont', cid: c.c, p: c.position, items: t.items, chance: t.chance });
+      }
+    }
+    if (rooms) {
+      const wanted = new Set(ids);
+      for (const r of m.rooms || []) {
+        const found = r.sure.filter((id) => wanted.has(id)).length, all = found === r.sure.length;
+        // нужен один предмет из нескольких возможных — шанс ниже, чем «хоть что-то из списка»
+        const p = ROOM_SURE * (0.5 + (0.5 * found) / (r.sure.length || 1));
+        const items = [...r.sure.map((id) => ({ id, p })), ...r.may.map((id) => ({ id, p: ROOM_MAY }))].filter((i) => wanted.has(i.id));
+        // список комнаты — варианты: берём лучший, а не складываем
+        if (items.length) out.push({ kind: 'room', key: r.key, p: r.position, src: r, items, sure: found > 0 && all, chance: items[0].p });
       }
     }
     return out.sort((a, b) => b.chance - a.chance);
@@ -118,16 +131,19 @@ const LootFinder = (() => {
   // «Цена» перехода на другой этаж в метрах: до лестницы надо ещё дойти. Поэтому маршрут
   // сначала обходит один этаж, потом другой, а не скачет между ними.
   const STAIRS = 60;
-  // Маршрут: набираем остановки, где шанс на каждый лишний метр больше всего, и вставляем их туда,
-  // где крюк меньше; потом убираем пересечения (2-opt). start — ваша позиция, если она известна.
-  function route(all, start, count, floorOf = () => null) {
+  // Маршрут. by = 'chance': берём места с самым высоким шансом, а из одинаковых — те, что по дороге;
+  // by = 'near': места, где шанс на каждый лишний метр больше всего. Место вставляем туда, где крюк меньше,
+  // потом убираем пересечения (2-opt). start — ваша позиция, если она известна; must — точки, которые нужны обязательно.
+  function route(all, start, count, floorOf = () => null, { by = 'near', must = [] } = {}) {
     const floors = new Map(), fl = (p) => { if (!floors.has(p)) floors.set(p, floorOf(p)); return floors.get(p); };
     const cost = (a, b) => dist(a, b) + (fl(a) === fl(b) ? 0 : STAIRS);
     const pool = all.slice().sort((a, b) => b.chance - a.chance).slice(0, 120);
-    const list = [];
-    while (list.length < count && pool.length) {
+    const list = [], first = must.slice();
+    count = Math.max(count, first.length);
+    while (list.length < count && (first.length || pool.length)) {
       let best = null;
-      for (const s of pool) {
+      const from = first.length ? first : by === 'chance' ? pool.filter((s) => s.chance >= pool[0].chance * 0.98) : pool; // pool отсортирован по шансу
+      for (const s of from) {
         for (let i = 0; i <= list.length; i++) {
           const prev = i ? list[i - 1].p : start, next = i < list.length ? list[i].p : null;
           const extra = (prev ? cost(prev, s.p) : 0) + (next ? cost(s.p, next) : 0) - (prev && next ? cost(prev, next) : 0);
@@ -136,7 +152,8 @@ const LootFinder = (() => {
         }
       }
       list.splice(best.i, 0, best.s);
-      pool.splice(pool.indexOf(best.s), 1);
+      from.splice(from.indexOf(best.s), 1);
+      if (pool.includes(best.s)) pool.splice(pool.indexOf(best.s), 1);
     }
     for (let improved = true, guard = 0; improved && guard < 50; guard++) {
       improved = false;

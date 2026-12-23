@@ -46,6 +46,25 @@ assert.deepStrictEqual(r.stops.map((s) => s.p.x), [100, 200, 300]);
 assert.strictEqual(Math.round(r.length), 300);
 assert.strictEqual(L.rankMaps(B, [fx.CUSTOMS], [GPU])[0].count, 3);
 
+// «самый высокий шанс»: лучшие места берём, даже если они дальше; из одинаковых — те, что по дороге; свои точки — всегда
+const sp = (x, chance) => ({ p: { x, y: 0, z: 0 }, pts: [], chance });
+const far = [sp(900, 0.5), sp(10, 0.1), sp(20, 0.1), sp(-400, 0.1)], zero = { x: 0, y: 0, z: 0 };
+assert.deepStrictEqual(L.route(far, zero, 2, undefined, { by: 'chance' }).stops.map((s) => s.p.x), [10, 900]);
+assert.deepStrictEqual(L.route(far, zero, 2, undefined, { by: 'near' }).stops.map((s) => s.p.x), [10, 20]);
+assert.deepStrictEqual(L.route(far, zero, 1, undefined, { by: 'chance', must: [sp(50, 1), sp(30, 1)] }).stops.map((s) => s.p.x), [30, 50]);
+
+// Комната 206 на Таможне: на вики прямо указана вода — это место лучше любого контейнера
+const K206 = Object.keys(require('../src/data/locked-rooms.json').keys).find((k) => { const r = require('../src/data/locked-rooms.json').keys[k].customs; return r && r.sure && r.sure.includes('5448fee04bdc2dbc018b4567'); });
+assert(K206, 'в данных есть комната с бутылкой воды');
+const room = { key: K206, position: { x: 230, y: 4, z: 138 }, sure: ['5448fee04bdc2dbc018b4567'], may: [GPU], loose: [], cont: {} };
+const BR = { ...B, maps: { [fx.CUSTOMS]: { ...B.maps[fx.CUSTOMS], rooms: [room] } } };
+const [w] = L.points(BR, fx.CUSTOMS, ['5448fee04bdc2dbc018b4567']);
+assert(w.kind === 'room' && w.sure && w.chance > 0.8);
+const mixed = { ...BR, maps: { [fx.CUSTOMS]: { ...BR.maps[fx.CUSTOMS], rooms: [{ ...room, sure: [...room.sure, 'other'] }] } } };
+const [half] = L.points(mixed, fx.CUSTOMS, room.sure);
+assert(!half.sure && half.chance < w.chance && half.chance > 0.5, 'один предмет из двух возможных — шанс ниже');
+assert(!L.points(BR, fx.CUSTOMS, [GPU]).find((p) => p.kind === 'room').sure, '«иногда бывает» — не «почти всегда»');
+
 // Один этаж обходим целиком, а не скачем вверх-вниз: точки стоят друг над другом парами
 const up = (x, y) => ({ p: { x, y, z: 0 }, pts: [], chance: 0.5 });
 const lv = L.route([up(0, 0), up(5, 9), up(10, 0), up(15, 9)], { x: -5, y: 0, z: 0 }, 4, (p) => (p.y > 5 ? 1 : null)).stops.map((s) => s.p.y);
