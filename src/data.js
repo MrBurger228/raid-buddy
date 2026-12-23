@@ -204,6 +204,8 @@ function itemGroup(it, catNorm) {
 // Что может лежать в контейнерах каждого типа (tools/update-container-loot.js).
 const CONTAINER_LOOT = require('./data/container-loot.json');
 // Как часто контейнер стоит на месте: места в данных — все возможные (tools/update-container-spawn.js).
+// Что лежит за дверями под ключ (tools/update-locked-rooms.js).
+const LOCKED_ROOMS = require('./data/locked-rooms.json').keys;
 const CONTAINER_SPAWN = require('./data/container-spawn.json');
 // Варианты одного и того же контейнера с другим id (например, в Лабиринте) берут список у обычного.
 function containerLoot(containers, indexOf) {
@@ -308,6 +310,19 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
     if (!lootIndex.has(id)) { lootIndex.set(id, lootIds.length); lootIds.push(id); }
     return lootIndex.get(id);
   };
+  // Комната: дверь, ключ и что внутри. Соседние двери одного ключа — одна комната. Если ключ открывает разные
+  // комнаты, неизвестно, в какой из них что лежит, поэтому «почти всегда» там не обещаем.
+  const roomsOf = (m) => {
+    const base = m.normalizedName.replace(/^night-|-21$/g, ''), out = [];
+    for (const l of m.locks || []) {
+      const r = LOCKED_ROOMS[l.key], here = r && l.position && (r[base] || r['*']);
+      if (!here || out.some((x) => x.key === l.key && Math.hypot(x.position.x - l.position.x, x.position.y - l.position.y, x.position.z - l.position.z) < 15)) continue;
+      const known = (ids) => (ids || []).filter((id) => indexOf(id) >= 0);
+      out.push({ key: l.key, position: l.position, sure: known(here.sure), may: known(here.may), loose: here.loose || [], cont: here.cont || {} });
+    }
+    for (const x of out) if (x.sure.length && out.some((y) => y !== x && y.key === x.key)) Object.assign(x, { may: [...x.sure, ...x.may], sure: [], split: true });
+    return out;
+  };
   const outMaps = {};
   for (const m of Object.values(maps.maps)) {
     const cfg = cfgByKey[m.normalizedName] || cfgByKey[m.normalizedName.replace(/^night-/, '').replace(/-21$/, '').replace(/-dark$/, '')] || null;
@@ -324,6 +339,7 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
       extracts: (m.extracts || []).map((e) => pick(e, ['name', 'faction', 'position', 'outline', 'top', 'bottom', 'cond'])),
       transits: (m.transits || []).map((e) => ({ name: e.description, to: e.map, position: e.position, top: e.top, bottom: e.bottom })),
       locks: (m.locks || []).filter((l) => l.key).map((l) => ({ key: l.key, type: l.lockType, position: l.position, power: l.needsPower })),
+      rooms: roomsOf(m),
       hazards: (m.hazards || []).map((h) => pick(h, ['hazardType', 'name', 'position', 'outline', 'top', 'bottom'])),
       spawns: (m.spawns || []).filter((s) => (s.categories || []).includes('player'))
         .map((s) => ({ position: s.position, sides: s.sides })),
