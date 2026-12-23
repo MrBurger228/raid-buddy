@@ -58,6 +58,23 @@ assert.deepStrictEqual([...Floors.span(mall, { x: 0, z: 0 }, 25, 34)], [0]);
 assert.deepStrictEqual([...Floors.span(mall, { x: 0, z: 0 }, 20, 40)], [null, 0, 1]);
 assert.strictEqual(Floors.span(mall, { x: 0, z: 0 }), null);
 
+// Выходы: без условий и с условием. Про незнакомый выход не говорим, что он свободный
+const { markExtracts, condition, RULES } = require('../src/extracts');
+const ex = (nn, name, more) => condition(nn, { name, ...more });
+assert.strictEqual(ex('customs', 'ex_customs_pmc_crossroads'), null);
+assert.strictEqual(ex('customs', 'ex_customs_pmc_flare').s, 'Ракета');
+assert.strictEqual(ex('customs', 'ex_customs_pmc_auto', { transferItem: { item: '5449016a4bdc2d6f028b456f', count: 20000 } }).s, '20 000 ₽');
+assert.deepStrictEqual(ex('woods', 'woods_secret_minefield', { transferItem: { item: 'abc', count: 1 } }).items, ['abc']);
+assert.strictEqual(ex('icebreaker', 'Heli', { transferItem: { item: '569668774bdc2da2298b4568', count: 2400 } }).pay, '2 400 €');
+assert.ok(ex('customs', 'новый выход').unknown);
+assert.strictEqual(ex('night-factory', 'Cellars').s, 'Ключ');
+const gate = (x, faction, name = 'Gate 3') => ({ name, faction, position: { x, z: 0 } });
+const night = { normalizedName: 'night-factory', extracts: [gate(9), gate(1)] };
+markExtracts({ a: { normalizedName: 'factory', extracts: [gate(0, 'pmc'), gate(10, 'scav')] }, b: night });
+assert.deepStrictEqual(night.extracts.map((e) => [e.faction, e.cond]), [['scav', undefined], ['pmc', null]], 'ночью те же выходы, что днём');
+const { ICONS: icons } = new Function(require('fs').readFileSync(require('path').join(__dirname, '../src/renderer/icons.js'), 'utf8') + ';return { ICONS };')();
+for (const [nn, list] of Object.entries(RULES)) for (const [name, c] of Object.entries(list)) if (c) assert.ok(icons[c.ic] && c.s && c.t, `${nn} ${name}`);
+
 // Поиск лута общий для ПК и телефона: «выключено» — значение, а не пустая отметка
 const { emptyProgress, applyOps, newLootRaid } = require('../src/store');
 const pr = emptyProgress(), t0 = 1790000000000;

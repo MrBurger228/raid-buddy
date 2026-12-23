@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const { markExtracts } = require('./extracts');
 
 const API = 'https://json.tarkov.dev';
 const MAPS_JSON_URL = 'https://raw.githubusercontent.com/the-hideout/tarkov-dev/main/src/data/maps.json';
@@ -73,6 +74,7 @@ class DataManager {
       this.fetchJson(`${API}/${mode}/${name}_${LANG}`, `${mode}_${name}_${LANG}`, 24 * 3600e3, staleOk)
         .catch(() => ({ data: {} })),
     ]);
+    if (name === 'maps') markExtracts(base.data.maps); // до перевода: условия ищем по внутренним именам
     return translate(base.data, tr.data || {}, '');
   }
 
@@ -317,7 +319,7 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
         locs: (b.spawnLocations || []).map((l) => ({ name: l.name, chance: l.chance, pos: (l.positions || [])[0] || null })),
         escorts: (b.escorts || []).map((e) => ({ mob: e.mob, amount: e.amount })),
       })),
-      extracts: (m.extracts || []).map((e) => pick(e, ['name', 'faction', 'position', 'outline', 'top', 'bottom'])),
+      extracts: (m.extracts || []).map((e) => pick(e, ['name', 'faction', 'position', 'outline', 'top', 'bottom', 'cond'])),
       transits: (m.transits || []).map((e) => ({ name: e.description, to: e.map, position: e.position, top: e.top, bottom: e.bottom })),
       locks: (m.locks || []).filter((l) => l.key).map((l) => ({ key: l.key, type: l.lockType, position: l.position, power: l.needsPower })),
       hazards: (m.hazards || []).map((h) => pick(h, ['hazardType', 'name', 'position', 'outline', 'top', 'bottom'])),
