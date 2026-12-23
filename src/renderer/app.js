@@ -291,8 +291,8 @@ const MapView = (() => {
   }
   // Готовая картинка значка. Круг — лежит на полу, скруглённый квадрат — контейнер.
   const sprites = {};
-  function sprite(name, color, size, square = false, badge = 0) {
-    const key = [name, color, size, square, badge].join('|');
+  function sprite(name, color, size, square = false, badge = 0, hollow = false) {
+    const key = [name, color, size, square, badge, hollow].join('|');
     if (sprites[key]) return sprites[key];
     const k = Math.max(2, Math.ceil(window.devicePixelRatio || 1)), full = size + (badge ? 14 : 4);
     const c = document.createElement('canvas');
@@ -301,10 +301,11 @@ const MapView = (() => {
     g.scale(k, k); g.translate(full / 2, full / 2);
     const body = new Path2D(), r = size / 2 - 1;
     if (square) roundRect(body, -r, -r, r * 2, r * 2, size * 0.26); else body.arc(0, 0, r, 0, 7);
-    g.fillStyle = color; g.strokeStyle = 'rgba(8,10,8,.9)'; g.lineWidth = 3; g.stroke(body); g.fill(body);
+    g.fillStyle = hollow ? 'rgba(16,20,23,.82)' : color; g.strokeStyle = 'rgba(8,10,8,.9)'; g.lineWidth = 3; g.stroke(body); g.fill(body);
+    if (hollow) { g.strokeStyle = color; g.lineWidth = 1.3; g.stroke(body); }
     g.save();
     const z = size * 0.6 / 24; g.scale(z, z); g.translate(-12, -12);
-    g.strokeStyle = '#0d0e0b'; g.lineWidth = 2.5; g.lineCap = 'round'; g.lineJoin = 'round'; g.stroke(glyph(name));
+    g.strokeStyle = hollow ? color : '#0d0e0b'; g.lineWidth = 2.5; g.lineCap = 'round'; g.lineJoin = 'round'; g.stroke(glyph(name));
     g.restore();
     if (badge) {
       const t = badge > 99 ? '99+' : String(badge), bw = 6 + t.length * 6;
@@ -575,6 +576,11 @@ const MapView = (() => {
       if (i) L.marker(pt, { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="ruler-tip ${i === ruler.pts.length - 1 ? 'last' : ''}">${Math.round(total)} м</div>` }) }).addTo(ruler.layer);
     });
   }
+  // Для контейнеров, которые стоят не всегда: сколько их бывает за рейд и сколько всего мест
+  function layerCount(k) {
+    const p = k.startsWith('c_') ? present(k.slice(2)) : null;
+    return p === null || p >= 0.95 ? counts[k] : `≈${Math.max(1, Math.round(counts[k] * p))} из ${counts[k]}`;
+  }
   function layerListHtml() {
     const st = layersState();
     const sect = (key) => allLayers().filter((l) => l[4] === key && (counts[l[0]] || ALWAYS.includes(l[0])));
@@ -584,7 +590,7 @@ const MapView = (() => {
         if (!list.length) return '';
         const on = list.filter((l) => st[l[0]]).length;
         const open = key === 'main' || key === 'danger' || on > 0 || (ui.map.open && ui.map.open[key]);
-        return `<details class="lsect" data-sect="${key}" ${open ? 'open' : ''}><summary class="legend-sect">${name} <span class="muted">${on}/${list.length}</span></summary>${list.map(([k, nm, color]) => `<label class="layer-toggle"><input type="checkbox" data-layer="${k}" ${st[k] ? 'checked' : ''}>${layerSw(k, color)}<span class="grow">${esc(nm)}</span>${counts[k] ? `<span class="cnt">${counts[k]}</span>` : ''}</label>`).join('')}</details>`;
+        return `<details class="lsect" data-sect="${key}" ${open ? 'open' : ''}><summary class="legend-sect">${name} <span class="muted">${on}/${list.length}</span></summary>${key === 'cont' ? '<div class="muted small" style="margin:2px 0 6px">Залитый значок — стоит всегда. Контур — место, где контейнер появляется не в каждом рейде: «≈4 из 14» значит около 4 за рейд.</div>' : ''}${list.map(([k, nm, color]) => `<label class="layer-toggle"><input type="checkbox" data-layer="${k}" ${st[k] ? 'checked' : ''}>${layerSw(k, color)}<span class="grow">${esc(nm)}</span>${counts[k] ? `<span class="cnt">${layerCount(k)}</span>` : ''}</label>`).join('')}</details>`;
       }).join('');
   }
   function renderLayerList() { const box = $('#layerList'); if (box) box.innerHTML = layerListHtml(); }
@@ -766,8 +772,8 @@ const MapView = (() => {
       }
     }
     // мелких точек бывают тысячи — рисуем их значками на canvas, это намного быстрее DOM-маркеров
-    const dotOn = (g, p, color, popup, size = 17, txt = '', label = '') => {
-      const c = iconDot(p, sprite(layerIc(g), color, size, g.startsWith('c_')), size, isLoot(g)).bindPopup(popup).addTo(groups[g]);
+    const dotOn = (g, p, color, popup, size = 17, txt = '', label = '', hollow = false) => {
+      const c = iconDot(p, sprite(layerIc(g), color, size, g.startsWith('c_'), 0, hollow), size, isLoot(g)).bindPopup(popup).addTo(groups[g]);
       dots.push(c);
       if (isLoot(g)) { const per = (lootPerFloor[g] = lootPerFloor[g] || {}); per[c._floor ?? null] = (per[c._floor ?? null] || 0) + 1; }
       counts[g] = (counts[g] || 0) + 1;
@@ -783,7 +789,7 @@ const MapView = (() => {
     for (const s of m.spawns) dotOn('spawns', s.position, colorOf.spawns, `Спавн: ${esc((s.sides || []).map((x) => SIDE_RU[x] || x).join(', '))}`, 14);
     for (const c of m.containers) {
       const nm = B.containerNames[c.c] || 'Контейнер';
-      dotOn('c_' + c.c, c.position, colorOf['c_' + c.c], () => `<b>${esc(nm)}</b>${contPopup(c.c)}`, 18, nm);
+      dotOn('c_' + c.c, c.position, colorOf['c_' + c.c], () => `<b>${esc(nm)}</b>${presentNote(c.c)}${contPopup(c.c)}`, 18, nm, '', !always(c.c));
     }
     for (const s of m.stationary) dotOn('stationary', s.position, colorOf.stationary, 'Станковый пулемёт');
     for (const s of m.snipers || []) dotOn('snipers', s.position, colorOf.snipers, '<b>Снайпер-Дикий</b><br>Стоит на возвышенности и стреляет издалека', 20, 'снайпер');
@@ -829,6 +835,14 @@ const MapView = (() => {
     renderLayerList();
     setFloor(floorNow());
     finderRefresh();
+  }
+  // Места контейнеров в данных — все возможные, а в рейде игра занимает только часть из них
+  const present = (cid) => LootFinder.present(B.maps[mapId], cid);
+  const always = (cid) => { const p = present(cid); return p !== null && p >= 0.95; };
+  function presentNote(cid) {
+    const p = present(cid);
+    if (p === null) return '<div class="small muted">Стоит здесь не в каждом рейде</div>';
+    return `<div class="small ${always(cid) ? 'good' : 'muted'}">${always(cid) ? 'Стоит здесь всегда' : `Стоит здесь не всегда: примерно в ${Math.max(1, Math.round(p * 100))}% рейдов`}</div>`;
   }
   function contPopup(cid) {
     const list = (B.contLoot || {})[cid];
@@ -889,7 +903,7 @@ const MapView = (() => {
     const kinds = {};
     for (const x of pts) { const k = pointName(x); (kinds[k] = kinds[k] || { x, n: 0 }).n++; }
     const key = nearLock(pts[0].p);
-    return Object.entries(kinds).slice(0, 4).map(([name, { x, n }]) => `<div class="fp"><div class="row"><b class="grow">${esc(name)}${n > 1 ? ' ×' + n : ''}</b>${chanceTag(x.t)}</div>
+    return Object.entries(kinds).slice(0, 4).map(([name, { x, n }]) => `<div class="fp"><div class="row"><b class="grow">${esc(name)}${n > 1 ? ' ×' + n : ''}</b>${chanceTag(x.t)}</div>${x.kind === 'cont' ? presentNote(x.cid) : ''}
       <div class="loose-list">${x.items.slice(0, 5).map((i) => { const it = item(i.id); return `<div class="row small">${iconImg(it, 'icon sm')}<span class="grow">${esc(it.n)}</span></div>`; }).join('')}</div></div>`).join('')
       + (key ? `<div class="small warn" style="margin-top:6px">${ic('key-round', 'sm')} Рядом запертая дверь: ${esc(key)}</div>` : '')
       + `<button class="small" style="margin-top:8px" data-act="lootDone" data-id="${pts.map((x) => LootFinder.keyOf(x.p)).join(',')}">${ic('check', 'sm')} Здесь уже был</button>`;
@@ -1459,7 +1473,7 @@ function renderLootPane() {
   $('#lootDyn').innerHTML = `<div class="pchips">${chips}</div>
     <div class="row" style="margin-top:8px">${quick}<button class="small" data-act="lootSwitch">${ic(ui.loot.on ? 'eye-off' : 'eye', 'sm')} ${ui.loot.on ? 'Пауза' : 'Включить поиск'}</button><button class="small" data-act="poolClear">${ic('trash-2', 'sm')} Очистить</button>${done ? `<button class="small" data-act="lootReset">${ic('rotate-ccw', 'sm')} Вернуть облутанное</button>` : ''}</div>
     ${main}
-    <div class="muted small" style="margin-top:12px">Шанс — оценка: он выше там, где список возможных предметов короче. Точных цифр разработчики игры не публикуют.</div>`;
+    <div class="muted small" style="margin-top:12px">Шанс — оценка: он выше там, где контейнер стоит чаще и список возможных предметов короче. Показаны все возможные места, в рейде занята только часть. Точных цифр разработчики игры не публикуют.</div>`;
   renderSide();
 }
 // Строка внизу карты: следующая остановка и кнопка «Облутал» — чтобы не открывать панель на ходу.

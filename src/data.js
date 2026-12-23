@@ -203,6 +203,8 @@ function itemGroup(it, catNorm) {
 
 // Что может лежать в контейнерах каждого типа (tools/update-container-loot.js).
 const CONTAINER_LOOT = require('./data/container-loot.json');
+// Как часто контейнер стоит на месте: места в данных — все возможные (tools/update-container-spawn.js).
+const CONTAINER_SPAWN = require('./data/container-spawn.json');
 // Варианты одного и того же контейнера с другим id (например, в Лабиринте) берут список у обычного.
 function containerLoot(containers, indexOf) {
   const byKind = {};
@@ -325,6 +327,7 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
       hazards: (m.hazards || []).map((h) => pick(h, ['hazardType', 'name', 'position', 'outline', 'top', 'bottom'])),
       spawns: (m.spawns || []).filter((s) => (s.categories || []).includes('player'))
         .map((s) => ({ position: s.position, sides: s.sides })),
+      contP: CONTAINER_SPAWN.maps[m.normalizedName] || {},
       containers: (m.lootContainers || []).map((c) => ({ c: c.lootContainer, position: c.position })),
       stationary: (m.stationaryWeapons || []).map((s) => ({ position: s.position })),
       snipers: (m.spawns || []).filter((s) => /snipe/i.test(s.zoneName || '')).map((s) => ({ position: s.position })),

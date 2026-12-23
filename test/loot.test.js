@@ -19,6 +19,10 @@ const pts = L.points(B, fx.CUSTOMS, [GPU]);
 assert.deepStrictEqual(pts.map((p) => p.kind).sort(), ['cont', 'cont', 'loose']);
 assert(pts.every((p, i) => !i || pts[i - 1].chance >= p.chance), 'лучшие места первыми');
 assert(pts.every((p) => p.chance > 0 && p.chance <= 1));
+// контейнер стоит на месте не в каждом рейде — шанс ниже ровно во столько же раз
+const cont = (p) => L.points({ ...B, maps: { [fx.CUSTOMS]: { ...B.maps[fx.CUSTOMS], contP: { [PC]: p } } } }, fx.CUSTOMS, [GPU], { loose: false })[0].chance;
+assert(Math.abs(cont(0.25) / cont(1) - 0.25) < 1e-9);
+assert(B.maps[fx.CUSTOMS].contP[PC] > 0.3 && B.maps[fx.CUSTOMS].contP[PC] < 1);
 assert.strictEqual(L.points(B, fx.CUSTOMS, [GPU], { containers: false }).length, 1);
 assert.strictEqual(L.points(B, fx.CUSTOMS, []).length, 0);
 // чем больше нужного может лежать в точке, тем выше шанс
