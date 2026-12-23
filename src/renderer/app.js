@@ -174,7 +174,7 @@ function buildNeed() {
 // ---------- карта: дерево отрисовки ----------
 const MapView = (() => {
   let map = null, mapId = null, cfg = null, schema = null, baseTiles = null, floorTiles = null;
-  let groups = {}, playerMarker = null, markersMeta = [], canvas = null, squadMeta = [], dots = [];
+  let groups = {}, playerMarker = null, markersMeta = [], canvas = null, squadMeta = [], dots = [], labels = [], lootPerFloor = {}, lootedAt = null;
   let counts = {}, sidx = [], contLayers = [], ruler = null, finder = null;
   // [ключ, название, цвет, включён по умолчанию, раздел]
   const LAYERS = [
@@ -248,33 +248,13 @@ const MapView = (() => {
     return [[cy - h / 2, cx - w / 2], [cy + h / 2, cx + w / 2]];
   }
 
-  function onFloor(y, p) {
-    const f = ui.map.floor;
-    if (f === null || f === undefined || !cfg || !cfg.layers || !cfg.layers[f]) return true;
-    const layer = cfg.layers[f];
-    if (!layer.extents) return true;
-    for (const ext of layer.extents) {
-      if (y >= ext.height[0] && y < ext.height[1]) {
-        if (!ext.bounds) return true;
-        for (const b of ext.bounds) if (getBounds(b).contains(pos(p))) return true;
-      }
-    }
-    return false;
-  }
-  function floorFor(p) {
-    if (!cfg || !cfg.layers) return null;
-    for (let i = 0; i < cfg.layers.length; i++) {
-      const layer = cfg.layers[i];
-      if (!layer.extents) continue;
-      for (const ext of layer.extents) {
-        if (p.y >= ext.height[0] && p.y < ext.height[1]) {
-          if (!ext.bounds) return i;
-          for (const b of ext.bounds) if (getBounds(b).contains(pos(p))) return i;
-        }
-      }
-    }
-    return null;
-  }
+  const floorFor = (p) => (p.y === undefined || !cfg ? null : Floors.of(cfg.layers, p));
+  const floorNow = () => ui.map.floor ?? null;
+  const floorName = (f) => (f === null ? 'Земля' : FLOOR_RU[cfg.layers[f].name] || cfg.layers[f].name);
+  const hasFloors = () => !!(cfg && cfg.layers && cfg.layers.length);
+  // точки без высоты (например, ваши метки) видны на любом этаже
+  const onFloor = (p) => p.y === undefined || floorFor(p) === floorNow();
+  const isLoot = (g) => g.startsWith('l_') || g.startsWith('c_');
 
   // ---- мелкие значки: рисуются на одном canvas, поэтому тысячи точек не тормозят ----
   // Контуры значков (те же SVG, что в интерфейсе) превращаем в Path2D один раз.
@@ -324,17 +304,26 @@ const MapView = (() => {
   const IconDot = L.CircleMarker.extend({
     _updatePath() {
       const r = this._renderer;
-      if (!r || !r._drawing || this._empty()) return;
+      if (!r || !r._drawing || this._empty() || this.options.off) return;
       const { sprite: sp, dim } = this.options, h = sp.full / 2;
       r._ctx.globalAlpha = dim ? 0.22 : 1;
       r._ctx.drawImage(sp.c, this._point.x - h, this._point.y - h, sp.full, sp.full);
       r._ctx.globalAlpha = 1;
     },
+    _containsPoint(pt) { return !this.options.off && L.CircleMarker.prototype._containsPoint.call(this, pt); },
   });
-  function iconDot(p, sp, size) {
-    const d = new IconDot(pos(p), { renderer: canvas, radius: size / 2, weight: 4, sprite: sp, dim: !onFloor(p.y, p) });
-    d._p = p;
+  // Лут с чужого этажа не рисуем совсем, остальное (двери, рубильники, спавны) — полупрозрачным.
+  function iconDot(p, sp, size, loot) {
+    const d = new IconDot(pos(p), { renderer: canvas, radius: size / 2, weight: 4, sprite: sp });
+    d._floor = p.y === undefined ? undefined : floorFor(p); d._loot = loot;
+    dotFloor(d);
     return d;
+  }
+  function dotFloor(d) {
+    const other = d._floor !== undefined && d._floor !== floorNow(), o = d.options;
+    if (!!(d._loot ? o.off : o.dim) === other) return false;
+    if (d._loot) o.off = other; else o.dim = other;
+    return true;
   }
 
   // ---- схема карты ----
@@ -411,7 +400,7 @@ const MapView = (() => {
     setTimeout(() => c.remove(), 2600);
   }
   function showPoint(p) {
-    if (p.y !== undefined && cfg && cfg.layers) { const f = floorFor(p); if (f !== ui.map.floor) setFloor(f); }
+    if (p.y !== undefined && hasFloors() && floorFor(p) !== floorNow()) setFloor(floorFor(p));
     ui.map.follow = false; renderFollowBtn();
     map.setView(pos(p), Math.max(map.getZoom(), (cfg.minZoom || 1) + 2.5), { animate: true });
     flash(p);
@@ -483,7 +472,7 @@ const MapView = (() => {
       showGroup(k, on);
     }
     localStorage.setItem('rb_layers', JSON.stringify(st));
-    renderLayerList();
+    renderLayerList(); renderFloors();
   }
   function addOutline(group, outline, color, popup) {
     if (!outline || outline.length < 3) return;
@@ -492,23 +481,29 @@ const MapView = (() => {
     poly.addTo(groups[group]);
   }
 
-  // точки не с выбранного этажа — полупрозрачные
+  // метки не с выбранного этажа — полупрозрачные, подписи мест — только своего этажа
   function refreshFloorFade() {
     for (const { m, p } of markersMeta) {
       const el = m.getElement && m.getElement();
       if (!el || p.y === undefined) continue;
       const mk = el.querySelector('.mk');
-      if (mk) mk.classList.toggle('off', !onFloor(p.y, p));
+      if (mk) mk.classList.toggle('off', !onFloor(p));
     }
+    for (const { m, on } of labels) { const el = m.getElement(); if (el) el.style.display = !on || on.has(floorNow()) ? '' : 'none'; }
   }
-  function fadeDots() {
-    for (const d of dots.concat(finder ? finder.marks : [])) {
-      const dim = d._p.y !== undefined && !onFloor(d._p.y, d._p);
-      if (dim !== d.options.dim) { d.options.dim = dim; if (d._map) d.redraw(); }
+  function fadeDots() { for (const d of dots) if (dotFloor(d) && d._map) d.redraw(); }
+  // Сколько мест с лутом на каждом этаже: из поиска лута или из включённых слоёв.
+  function floorCounts() {
+    const n = {}, add = (f, k) => { n[f] = (n[f] || 0) + k; };
+    if (finder) { for (const x of finder.pts) if (!ui.loot.done[LootFinder.keyOf(x.p)]) add(x.f, 1); } else if (map) {
+      const st = layersState();
+      for (const [g, per] of Object.entries(lootPerFloor)) if (st[g]) for (const [f, k] of Object.entries(per)) add(f, k);
     }
+    return n;
   }
 
   function setFloor(i) {
+    const changed = floorNow() !== (i ?? null);
     ui.map.floor = i;
     const layer = i === null || i === undefined ? null : cfg.layers[i];
     if (schema) schema.setFloor(layer ? layer.svgLayer || null : null, !!layer && !layer.show);
@@ -519,8 +514,9 @@ const MapView = (() => {
         tileSize: cfg.tileSize || 256, bounds: getBounds(cfg.bounds), maxZoom: Math.max(7, cfg.maxZoom), maxNativeZoom: cfg.maxZoom,
       }).addTo(map);
     }
-    document.querySelectorAll('.floors button').forEach((b) => b.classList.toggle('on', String(i) === b.dataset.floor || (!layer && b.dataset.floor === 'null')));
     refreshFloorFade(); fadeDots();
+    if (changed && finder) { finderDraw(); routeDraw(); renderLootPane(); }
+    renderFloors();
   }
 
   function playerIcon(rotation) {
@@ -548,7 +544,7 @@ const MapView = (() => {
       .addTo(map);
     if (S.settings.autoFloor) {
       const f = floorFor(last.position);
-      if (f !== ui.map.floor) setFloor(f);
+      if (f !== floorNow()) setFloor(f);
     }
     if (finder && finder.route) routeRefresh();
     if (centre && ui.map.follow) map.setView(pos(last.position), Math.max(map.getZoom(), (cfg.minZoom || 1) + 2), { animate: true });
@@ -582,7 +578,7 @@ const MapView = (() => {
     const host = $('#leaflet');
     if (schema) schema.free();
     if (map) { map.remove(); map = null; }
-    groups = {}; markersMeta = []; dots = []; playerMarker = null; schema = null; baseTiles = null; floorTiles = null;
+    groups = {}; markersMeta = []; dots = []; labels = []; lootPerFloor = {}; lootedAt = null; playerMarker = null; schema = null; baseTiles = null; floorTiles = null;
     counts = {}; sidx = []; ruler = null; finder = null;
     const ctypes = {};
     for (const c of (m && m.containers) || []) ctypes[c.c] = (ctypes[c.c] || 0) + 1;
@@ -639,8 +635,9 @@ const MapView = (() => {
     }
     // мелких точек бывают тысячи — рисуем их значками на canvas, это намного быстрее DOM-маркеров
     const dotOn = (g, p, color, popup, size = 17, txt = '', label = '') => {
-      const c = iconDot(p, sprite(layerIc(g), color, size, g.startsWith('c_')), size).bindPopup(popup).addTo(groups[g]);
+      const c = iconDot(p, sprite(layerIc(g), color, size, g.startsWith('c_')), size, isLoot(g)).bindPopup(popup).addTo(groups[g]);
       dots.push(c);
+      if (isLoot(g)) { const per = (lootPerFloor[g] = lootPerFloor[g] || {}); per[c._floor ?? null] = (per[c._floor ?? null] || 0) + 1; }
       counts[g] = (counts[g] || 0) + 1;
       if (txt) sidx.push({ txt: txt.toLowerCase(), label: label || txt, g, p, ref: c });
       return c;
@@ -673,6 +670,7 @@ const MapView = (() => {
       const mk = L.marker(pos(p), { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0],
         html: `<div class="map-label" style="font-size:${size}px;transform:translate(-50%,-50%) rotate(${lab.rotation || 0}deg)">${esc(lab.text)}</div>` }) });
       mk.addTo(groups.labels);
+      labels.push({ m: mk, on: Floors.span(cfg.layers, p, lab.bottom, lab.top) });
       sidx.push({ txt: String(lab.text).toLowerCase(), label: lab.text, g: 'labels', p, ref: mk });
     }
     questMarkers();
@@ -692,11 +690,12 @@ const MapView = (() => {
     renderFloors();
     if (f) {
       if (f.layer && !layersState()[f.layer]) toggleLayer(f.layer);
-      if (f.p.y !== undefined && cfg.layers) setFloor(floorFor(f.p));
+      if (f.p.y !== undefined && hasFloors()) setFloor(floorFor(f.p));
       map.setView(pos(f.p), (cfg.minZoom || 1) + 2.5, { animate: false });
       flash(f.p);
     }
     renderLayerList();
+    setFloor(floorNow());
     finderRefresh();
   }
   function contPopup(cid) {
@@ -724,21 +723,21 @@ const MapView = (() => {
       const rough = LootFinder.scale(all);
       const good = all.filter((x, i) => ui.loot.all || i < 12 || (rough(x.chance) >= 0.35 && i < 180));
       const t = LootFinder.scale(good); // цвета — от худшего к лучшему среди показанного
-      for (const x of good) x.t = t(x.chance);
+      for (const x of good) { x.t = t(x.chance); x.f = floorFor(x.p); }
       finder = { all, pts: good, marks: [], line: L.layerGroup().addTo(map), route: null, total: all.length };
       finderDraw();
       if (ui.loot.route) routeBuild();
     }
-    renderLootPane(); renderRouteBar();
+    renderLootPane(); renderRouteBar(); renderFloors();
   }
   const pointIc = (x) => (x.kind === 'cont' ? contLook(x.cid)[0] : LAYER_IC[LOOT_LAYER[(item(x.items[0].id) || {}).g] || 'l_other']);
   const pointName = (x) => (x.kind === 'cont' ? B.containerNames[x.cid] || 'Контейнер' : 'Лежит на полу или полке');
-  // Близкие на экране точки сливаются в одну с числом; приблизите — разойдутся.
+  // Рисуем только выбранный этаж. Близкие на экране точки сливаются в одну с числом; приблизите — разойдутся.
   function finderDraw() {
     finder.marks.forEach((m) => m.remove()); finder.marks = [];
     const z = map.getZoom(), near = 24, cells = new Map(), list = [];
     for (const x of finder.pts) {
-      if (ui.loot.done[LootFinder.keyOf(x.p)]) continue;
+      if (x.f !== floorNow() || ui.loot.done[LootFinder.keyOf(x.p)]) continue;
       const q = map.project(pos(x.p), z), cx = Math.floor(q.x / near), cy = Math.floor(q.y / near);
       let hit = null;
       for (let i = -1; i <= 1 && !hit; i++) for (let j = -1; j <= 1 && !hit; j++) hit = (cells.get((cx + i) + ':' + (cy + j)) || []).find((c) => Math.hypot(c.q.x - q.x, c.q.y - q.y) < near);
@@ -748,7 +747,7 @@ const MapView = (() => {
     }
     for (const c of list.reverse()) { // лучшие рисуем последними — они сверху
       const x = c.pts[0], size = 22 + Math.round(8 * x.t);
-      const m = iconDot(x.p, sprite(pointIc(x), LootFinder.color(Math.round(x.t * 12) / 12), size, x.kind === 'cont', c.pts.length > 1 ? c.pts.length : 0), size);
+      const m = iconDot(x.p, sprite(pointIc(x), LootFinder.color(Math.round(x.t * 12) / 12), size, x.kind === 'cont', c.pts.length > 1 ? c.pts.length : 0), size, true);
       m.bindPopup(() => finderPopup(c.pts), { maxWidth: 300 }).addTo(map);
       finder.marks.push(m);
     }
@@ -773,8 +772,10 @@ const MapView = (() => {
   function routeBuild() {
     if (!finder) return;
     const left = finder.pts.filter((x) => !ui.loot.done[LootFinder.keyOf(x.p)]);
-    const from = lastPos();
-    finder.route = LootFinder.route(LootFinder.stops(left), from, ui.loot.count);
+    // облутали остановку — значит, вы уже там, пока не придёт новая позиция
+    const at = lootedAt && ui.loot.done[LootFinder.keyOf(lootedAt.p)] && lootedAt.seen === lastPos();
+    const from = at ? lootedAt.p : lastPos();
+    finder.route = LootFinder.route(LootFinder.stops(left, floorFor), from, ui.loot.count, floorFor);
     finder.from = from;
     routeDraw();
   }
@@ -788,9 +789,9 @@ const MapView = (() => {
       L.polyline(line, { pane: 'routeLine', color: '#ffffff', weight: 3, dashArray: '2 8', lineCap: 'round', interactive: false }).addTo(finder.line);
     }
     r.stops.forEach((s, i) => {
-      const t = s.pts[0].t;
+      const t = s.pts[0].t, other = floorFor(s.p) !== floorNow(); // остановка на другом этаже: бледнее и с подписью
       L.marker(pos(s.p), { zIndexOffset: 1000 - i, icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 40],
-        html: `<div class="stop ${i ? '' : 'next'}" style="--c:${LootFinder.color(t)}"><span>${i + 1}</span></div>` }) })
+        html: `<div class="stop ${i ? '' : 'next'} ${other ? 'other' : ''}" style="--c:${LootFinder.color(t)}"><span>${i + 1}</span></div>${other ? `<div class="stop-fl">${esc(floorName(floorFor(s.p)))}</div>` : ''}` }) })
         .bindPopup(() => finderPopup(s.pts), { maxWidth: 300, offset: [0, -28] }).addTo(finder.line);
     });
   }
@@ -802,11 +803,18 @@ const MapView = (() => {
     const pts = finder.route.stops.map((s) => pos(s.p)).concat(finder.from ? [pos(finder.from)] : []);
     map.fitBounds(L.latLngBounds(pts), { padding: [50, 50], maxZoom: (cfg.minZoom || 1) + 3 });
   }
-  function lootDone(keys) {
+  // новый маршрут: сразу показываем этаж первой остановки
+  function routeStart() {
+    const s = finder && finder.route && finder.route.stops[0];
+    if (s && hasFloors()) setFloor(floorFor(s.p));
+    routeFit();
+  }
+  function lootDone(keys, at) {
+    if (at) lootedAt = { p: at, seen: lastPos() };
     for (const k of keys) ui.loot.done[k] = 1;
     lootSave();
     map.closePopup();
-    if (finder) { finderDraw(); if (finder.route) routeRefresh(); }
+    if (finder) { finderDraw(); if (finder.route) routeRefresh(); else renderLootPane(); renderFloors(); }
   }
 
   function drawCustom() {
@@ -891,14 +899,16 @@ const MapView = (() => {
     input.onkeydown = (e) => { if (e.key === 'Enter') save(); };
   }
 
+  const floorList = () => (hasFloors() ? [null, ...cfg.layers.map((l, i) => (l.svgLayer || l.tilePath ? i : -1)).filter((i) => i >= 0)] : []);
   function renderFloors() {
     const box = $('#floors');
     if (!box) return;
-    if (!cfg || !cfg.layers || !cfg.layers.length) { box.innerHTML = ''; return; }
-    box.innerHTML = `<button data-floor="null" class="${ui.map.floor === null || ui.map.floor === undefined ? 'on' : ''}">Земля</button>` +
-      cfg.layers.map((l, i) => (l.svgLayer || l.tilePath) ? `<button data-floor="${i}" class="${ui.map.floor === i ? 'on' : ''}">${esc(FLOOR_RU[l.name] || l.name)}</button>` : '').join('');
+    if (!hasFloors()) { box.innerHTML = ''; return; }
+    const n = floorCounts(), now = floorNow();
+    box.innerHTML = floorList().map((f) => `<button data-floor="${f}" class="${now === f ? 'on' : ''}"><span class="grow">${esc(floorName(f))}</span>${n[f] ? `<small title="Мест с лутом на этом этаже">${n[f]}</small>` : ''}</button>`).join('');
     box.onclick = (e) => {
       const b = e.target.closest('button'); if (!b) return;
+      map.closePopup();
       setFloor(b.dataset.floor === 'null' ? null : Number(b.dataset.floor));
     };
   }
@@ -909,11 +919,14 @@ const MapView = (() => {
     st[k] = !st[k];
     localStorage.setItem('rb_layers', JSON.stringify(st));
     showGroup(k, st[k]);
+    renderFloors();
     if (k === 'trail') drawPlayer(false);
   }
 
   return {
-    LAYERS, LAYER_IC, build, finderRefresh, routeRefresh, routeFit, lootDone, chanceTag, pointName, pointIc, lastPos, finder: () => finder, showPoint: (p) => map && showPoint(p), search, goto, rulerToggle, setAll, renderLayerList, rulerOn: () => !!ruler, zoom: (d) => map && (d > 0 ? map.zoomIn() : map.zoomOut()), drawPlayer, toggleLayer, layersState, setFloor,
+    LAYERS, LAYER_IC, build, finderRefresh, routeRefresh, routeFit, routeStart, lootDone, chanceTag, pointName, pointIc, lastPos, finder: () => finder, showPoint: (p) => map && showPoint(p), search, goto, rulerToggle, setAll, renderLayerList, rulerOn: () => !!ruler, zoom: (d) => map && (d > 0 ? map.zoomIn() : map.zoomOut()), drawPlayer, toggleLayer, layersState, setFloor, floorList, floorNow, floorCounts,
+    floorOf: (p) => (hasFloors() ? { f: floorFor(p), name: floorName(floorFor(p)) } : null),
+    floorName: (f) => floorName(f),
     current: () => mapId, alive: () => !!map && document.body.contains(map.getContainer()),
     drawSquad: () => { if (map) drawSquad(); },
     refreshQuests: () => { if (!map) return; groups.quests.clearLayers(); markersMeta = markersMeta.filter((x) => x.g !== 'quests' && x.g !== 'custom'); questMarkers(); drawCustom(); refreshFloorFade(); },
@@ -1281,6 +1294,10 @@ function renderLootPane() {
     const it = item(id);
     return `<span class="pchip ${f && !cntOf[id] ? 'none' : ''}" title="${esc(it.n)}">${iconImg(it, 'icon sm')}<span><b>${esc(it.s)}</b><small>${f ? (cntOf[id] ? cntOf[id] + ' ' + plural(cntOf[id], 'место', 'места', 'мест') : 'здесь нет') : ''}</small></span><button data-act="poolDel" data-id="${id}" title="Убрать">${ic('x', 'sm')}</button></span>`;
   }).join('');
+  const perFloor = f ? MapView.floorCounts() : {}, floors = f ? MapView.floorList().filter((x) => perFloor[x]) : [];
+  const fl = MapView.floorNow(), floorRow = floors.length > 1 || (floors.length && floors[0] !== fl)
+    ? `<div class="legend-sect" style="margin-top:10px">Этаж</div><div class="row floor-row">${floors.map((x) => `<button class="small ${x === fl ? 'on' : ''}" data-act="lootFloor" data-id="${x}">${esc(MapView.floorName(x))} <span class="cnt">${perFloor[x]}</span></button>`).join('')}</div>` : '';
+  const stopFloor = (s) => { const o = MapView.floorOf(s.p); return o ? o.name + ' · ' : ''; };
   let main = '';
   if (f) {
     const rank = LootFinder.rankMaps(B, lootMaps(), ids, { loose: ui.loot.loose, containers: ui.loot.cont });
@@ -1290,10 +1307,11 @@ function renderLootPane() {
     const r = f.route;
     main = `<div class="legend-bar"><span>низкий шанс</span><i style="background:linear-gradient(90deg, ${[0, 0.25, 0.5, 0.75, 1].map((t) => LootFinder.color(t)).join(', ')})"></i><span>высокий</span></div>
       <div class="row small" style="margin-top:8px"><label class="ck"><input type="checkbox" data-loot="cont" ${ui.loot.cont ? 'checked' : ''}> ${ic('box', 'sm')} Контейнеры</label><label class="ck"><input type="checkbox" data-loot="loose" ${ui.loot.loose ? 'checked' : ''}> ${ic('package', 'sm')} На полу</label><label class="ck"><input type="checkbox" data-loot="all" ${ui.loot.all ? 'checked' : ''}> Все места${f.total > f.pts.length || ui.loot.all ? ` (${f.total})` : ''}</label></div>
+      ${floorRow}
       ${f.pts.length ? `<div class="row" style="margin-top:12px"><button class="primary grow" data-act="routeToggle">${ic('route', 'sm')} ${ui.loot.route ? 'Убрать маршрут' : 'Построить маршрут'}</button>
         <select data-loot="count" title="Сколько мест обойти">${[5, 8, 12, 16].map((n) => `<option value="${n}" ${n === ui.loot.count ? 'selected' : ''}>${n} мест</option>`).join('')}</select></div>` : `<div class="hint neutral small" style="margin-top:12px">${ic('info', 'sm')}<div>На этой карте таких мест нет${ui.loot.cont && ui.loot.loose ? '' : ' (часть мест скрыта переключателями выше)'}.</div></div>`}
       ${r ? `<div class="small muted" style="margin:8px 0 4px">${f.from ? 'От вашей позиции' : 'Нажмите PrtScn в рейде, и маршрут начнётся от вас'} · ${Math.round(r.length)} м по прямой</div>
-        <div class="stops">${r.stops.map((s, i) => `<div class="stop-i" data-act="routeGo" data-i="${i}"><span class="n" style="background:${LootFinder.color(s.pts[0].t)}">${i + 1}</span><span class="grow"><b>${esc(MapView.pointName(s.pts[0]))}${s.pts.length > 1 ? ` <span class="muted">+${s.pts.length - 1}</span>` : ''}</b><small>${esc([...new Set(s.pts.flatMap((x) => x.items.map((q) => item(q.id).s)))].slice(0, 4).join(', '))}</small></span><button class="small icon-btn" data-act="routeDone" data-i="${i}" title="Облутал">${ic('check', 'sm')}</button></div>`).join('')}</div>` : ''}
+        <div class="stops">${r.stops.map((s, i) => `<div class="stop-i" data-act="routeGo" data-i="${i}"><span class="n" style="background:${LootFinder.color(s.pts[0].t)}">${i + 1}</span><span class="grow"><b>${esc(MapView.pointName(s.pts[0]))}${s.pts.length > 1 ? ` <span class="muted">+${s.pts.length - 1}</span>` : ''}</b><small>${esc(stopFloor(s))}${esc([...new Set(s.pts.flatMap((x) => x.items.map((q) => item(q.id).s)))].slice(0, 4).join(', '))}</small></span><button class="small icon-btn" data-act="routeDone" data-i="${i}" title="Облутал">${ic('check', 'sm')}</button></div>`).join('')}</div>` : ''}
       ${best ? `<div class="small good" style="margin-top:12px">${ic('circle-check', 'sm')} Это лучшая карта для вашего списка</div>` : ''}
       ${top.length ? `<div class="legend-sect" style="margin-top:12px">Где ещё искать</div><div class="row">${top.map((x) => `<button class="small" data-act="lootMap" data-id="${x.id}">${esc(mapName(x.id))}${here && x.score > here.score * 1.25 ? ` <span class="good">лучше в ${(x.score / here.score).toFixed(1).replace('.0', '').replace('.', ',')}×</span>` : ''}</button>`).join('')}</div>` : ''}`;
   }
@@ -1312,7 +1330,8 @@ function renderRouteBar() {
   const w = $('#mapwrap'); if (w) w.classList.toggle('has-route', !!s);
   if (!s) return;
   const from = f.from, d = from ? Math.round(LootFinder.dist(from, s.p)) : null;
-  bar.innerHTML = `<span class="n" style="background:${LootFinder.color(s.pts[0].t)}">1</span><div class="grow" data-act="routeGo" data-i="0"><b>${esc(MapView.pointName(s.pts[0]))}${s.pts.length > 1 ? ` +${s.pts.length - 1}` : ''}</b><small>${d !== null ? d + ' м · ' : ''}шанс ${LootFinder.level(s.pts[0].t)}</small></div>
+  const fl = MapView.floorOf(s.p);
+  bar.innerHTML = `<span class="n" style="background:${LootFinder.color(s.pts[0].t)}">1</span><div class="grow" data-act="routeGo" data-i="0"><b>${esc(MapView.pointName(s.pts[0]))}${s.pts.length > 1 ? ` +${s.pts.length - 1}` : ''}</b><small>${fl ? esc(fl.name) + ' · ' : ''}${d !== null ? d + ' м · ' : ''}шанс ${LootFinder.level(s.pts[0].t)}</small></div>
     <button data-act="routeFit" class="icon-btn" title="Весь маршрут">${ic('route')}</button><button class="primary" data-act="routeDone" data-i="0">${ic('check', 'sm')} Облутал</button>`;
 }
 function renderFollowBtn() { const b = $('#followBtn'); if (b) b.classList.toggle('on', ui.map.follow); }
@@ -2268,10 +2287,11 @@ document.addEventListener('click', (e) => {
     lootReset: () => { ui.loot.done = {}; lootSave(); MapView.finderRefresh(); },
     lootDone: () => MapView.lootDone(id.split(',')),
     lootMap: () => { ui.map.mapId = id; ui.map.floor = null; render(); },
-    routeToggle: () => { ui.loot.route = !ui.loot.route; lootSave(); MapView.finderRefresh(); if (ui.loot.route) { if (PHONE()) setSide(false); MapView.routeFit(); } },
+    routeToggle: () => { ui.loot.route = !ui.loot.route; lootSave(); MapView.finderRefresh(); if (ui.loot.route) { if (PHONE()) setSide(false); MapView.routeStart(); } },
+    lootFloor: () => MapView.setFloor(id === 'null' ? null : Number(id)),
     routeFit: () => MapView.routeFit(),
     routeGo: () => { const f = MapView.finder(), s = f && f.route && f.route.stops[Number(el.dataset.i)]; if (s) { if (PHONE()) setSide(false); MapView.showPoint(s.p); } },
-    routeDone: () => { const f = MapView.finder(), s = f && f.route && f.route.stops[Number(el.dataset.i)]; if (s) MapView.lootDone(s.pts.map((x) => LootFinder.keyOf(x.p))); },
+    routeDone: () => { const f = MapView.finder(), s = f && f.route && f.route.stops[Number(el.dataset.i)]; if (s) MapView.lootDone(s.pts.map((x) => LootFinder.keyOf(x.p)), s.p); },
     ruler: () => { const on = MapView.rulerToggle(); el.classList.toggle('on', on); toast(on ? 'Линейка: кликайте по карте. Нажмите «Линейка» ещё раз, чтобы убрать.' : 'Линейка убрана', 'ruler', 2200); },
     mapFull: () => {
       const w = $('.mapwrap');

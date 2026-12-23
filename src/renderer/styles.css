@@ -588,7 +588,7 @@ kbd { font-family: var(--font); font-weight: 650; background: rgba(255,255,255,.
 .layer-toggle:hover { background: rgba(255,255,255,.05); }
 .layer-toggle .sw { box-shadow: 0 0 0 3px rgba(0,0,0,.35); }
 .mk { border-width: 2px; box-shadow: 0 0 0 3px rgba(0,0,0,.25), 0 4px 12px rgba(0,0,0,.6); }
-.map-empty { background: rgba(14,17,21,.85) !important; backdrop-filter: var(--blur); border-radius: 16px; }
+.map-empty { background: rgba(14,17,21,.85) !important; backdrop-filter: var(--blur); border-radius: 16px; display: flex; gap: 10px; align-items: center; padding: 10px 14px; pointer-events: none; }
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: rgba(20, 24, 29, .94); backdrop-filter: var(--blur); border: 1px solid var(--line2); }
 .leaflet-popup-content-wrapper { border-radius: 14px; }
 .leaflet-tooltip { background: rgba(20,24,29,.94); border-color: var(--line2); border-radius: 8px; font-weight: 550; }
@@ -814,10 +814,15 @@ button.on[data-act=poolDel] { background: var(--accent-soft); border-color: colo
 .stop { width: 28px; height: 28px; border-radius: 50% 50% 50% 4px; transform: rotate(-45deg); background: var(--c); border: 2px solid #0b0d10; display: grid; place-items: center; box-shadow: 0 3px 8px rgba(0,0,0,.6); }
 .stop span { transform: rotate(45deg); color: #0d0e0b; font-weight: 800; font-size: 13px; }
 .stop.next { outline: 3px solid #fff; }
+.stop.other { opacity: .55; }
+.stop-fl { position: absolute; top: -13px; left: 50%; transform: translateX(-50%); padding: 0 5px; border-radius: 6px; background: rgba(13,16,18,.9); color: #fff; font-size: 10px; font-weight: 650; line-height: 14px; white-space: nowrap; }
+.floors button { gap: 8px; } .floors button .grow { text-align: left; }
+.floors button small, .floor-row .cnt { font-size: 11px; opacity: .65; font-variant-numeric: tabular-nums; }
 .route-bar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 620; display: flex; align-items: center; gap: 10px; width: min(430px, calc(100% - 28px)); padding: 9px 10px 9px 12px;
   background: rgba(14,17,21,.94); border: 1px solid var(--line2); border-radius: 16px; box-shadow: var(--shadow); }
 .route-bar .grow { cursor: pointer; }
 .mapwrap.has-route .map-empty { bottom: 84px; }
+.mapwrap.side-open .map-empty { left: calc(50% - 175px); width: min(520px, calc(100% - 390px)); }
 /* активные задания и быстрая отметка */
 .qchip.click { cursor: pointer; }
 .only-m { display: none; }
@@ -875,7 +880,8 @@ button.on[data-act=poolDel] { background: var(--accent-soft); border-color: colo
   .floors button { min-height: 38px; }
   .route-bar { bottom: 12px; width: calc(100% - 20px); }
   .route-bar button { min-height: 44px; } .route-bar .icon-btn { width: 44px; justify-content: center; }
-  .mapwrap.has-route .zoombox { bottom: 88px; } .mapwrap.has-route .floors { bottom: 88px; }
-  .map-empty { bottom: 74px; width: calc(100% - 90px); left: 14px; transform: none; font-size: 12.5px; }
+  .mapwrap.has-route .zoombox { bottom: 104px; } .mapwrap.has-route .floors { bottom: 104px; }
+  /* сверху: внизу подсказка закрывала кнопки этажей */
+  .mapwrap .map-empty, .mapwrap.has-route .map-empty { top: 70px; bottom: auto; left: 10px; width: calc(100% - 20px); transform: none; font-size: 12.5px; }
   .qmark { grid-template-columns: 1fr; }
 }
