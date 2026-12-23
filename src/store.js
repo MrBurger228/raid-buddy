@@ -39,11 +39,37 @@ function emptyProgress() {
     deferred: {},     // taskId -> true (квест отложен: не показывать в плане и на карте)
     fav: {},          // itemId -> true (избранные предметы)
     pool: {},         // itemId -> true (что ищем: режим «Поиск лута» на карте)
+    loot: {},         // как настроен поиск лута: { on, route, count, loose, cont, all, at } — общее для ПК и телефона
+    lootDone: {},     // место на карте -> 1 (здесь уже были в этом рейде)
+    lootRaid: 0,      // начало рейда, к которому относится lootDone
     questLog: {},     // taskId -> { s: статус, t: время } — что о квесте сказали логи игры
     builds: {},       // id -> сохранённая сборка оружия { id, name, weapon, mods, t }
     logCursor: '',    // время последней обработанной записи лога
     logSince: '',     // записи старше этого времени не читаем (ставится при сбросе прогресса)
   };
+}
+
+// Отметки, которые можно менять с компьютера и с телефона.
+const SECTIONS = ['tasks', 'objectives', 'hideout', 'have', 'kappa', 'markers', 'deferred', 'fav', 'pool', 'builds', 'loot', 'lootDone'];
+function applyOps(p, ops, onTask) {
+  for (const op of ops || []) {
+    const { section, key, value } = op;
+    if (!SECTIONS.includes(section)) continue;
+    // в настройках поиска «выключено» — тоже значение, в остальных разделах оно означает «нет отметки»
+    const empty = value === null || value === undefined || (section !== 'loot' && (value === false || value === 0));
+    if (empty) delete p[section][key]; else p[section][key] = value;
+    if (section === 'tasks' && onTask) onTask(op);
+  }
+}
+
+// В новом рейде лут снова на местах: отметки «уже был» сбрасываем. started — время начала загрузки карты.
+// Если программу перезапустили посреди рейда, время берётся из логов и отличается на секунды — это тот же рейд.
+function newLootRaid(p, started, restored = false) {
+  if (!started || (restored && Math.abs(started - (p.lootRaid || 0)) < 120e3)) return false;
+  p.lootRaid = started;
+  const had = Object.keys(p.lootDone).length > 0;
+  p.lootDone = {}; delete p.loot.at;
+  return had;
 }
 
 class Store {
@@ -80,4 +106,4 @@ class Store {
   }
 }
 
-module.exports = { Store, DEFAULT_SETTINGS, emptyProgress };
+module.exports = { Store, DEFAULT_SETTINGS, emptyProgress, applyOps, newLootRaid };

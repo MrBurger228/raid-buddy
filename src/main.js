@@ -3,7 +3,8 @@ const { app, BrowserWindow, globalShortcut, shell, dialog, Menu, Tray, nativeIma
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { Store } = require('./store');
+const { Store, applyOps, newLootRaid } = require('./store');
+const { createTiles } = require('./tiles');
 const { DataManager } = require('./data');
 const { GameWatcher, raidFromEvents, normalizeScreenshotsPath, normalizeLogsPath, countTarkovShots } = require('./gamewatch');
 const { createHandler, listen } = require('./server');
@@ -98,6 +99,12 @@ async function switchMode(mode, reason) {
   broadcast('mode', { mode });
 }
 
+function lootRaid(restored) {
+  if (!newLootRaid(store.current(), raid.loadingAt, restored)) return;
+  store.save();
+  broadcast('progress', { progress: store.current() });
+}
+
 function onGameEvent(ev) {
   switch (ev.type) {
     case 'mode':
@@ -109,6 +116,7 @@ function onGameEvent(ev) {
       raid.phase = 'loading'; raid.loadingAt = Date.now(); raid.startedAt = null; raid.endedAt = null;
       if (m) raid.mapId = m.id;
       positions = [];
+      lootRaid();
       log(`Загрузка карты${m ? `: ${m.name}` : ''}`);
       broadcast('raid', raidState());
       break;
@@ -189,6 +197,7 @@ function restoreRaid(events) {
   const since = Date.now() - (r.startedAt || r.loadingAt || 0);
   if (!m || since > (r.startedAt ? (m.duration || 40) + 5 : 15) * 60e3) return; // это старый рейд
   Object.assign(raid, { phase: r.phase, mapId: m.id, raidId: r.raidId, startedAt: r.startedAt, loadingAt: r.loadingAt, endedAt: null });
+  lootRaid(true);
   log(`Рейд уже идёт: ${m.name}`);
   broadcast('raid', raidState());
 }
@@ -270,6 +279,8 @@ function toggleQuick() {
   quickWin.on('blur', () => { if (quickWin && !quickWin.isDestroyed()) quickWin.hide(); });
 }
 
+let tileCache = null;
+const tiles = (url) => (tileCache = tileCache || createTiles(path.join(app.getPath('userData'), 'cache', 'tiles')))(url);
 const svgCacheDir = () => path.join(app.getPath('userData'), 'cache', 'svg');
 
 const ctx = {
@@ -306,15 +317,9 @@ const ctx = {
   patchProgress: (body) => {
     const p = store.current();
     const bundle = data.bundles[store.mode()];
-    for (const op of body.ops || []) {
-      const { section, key, value } = op;
-      if (!['tasks', 'objectives', 'hideout', 'have', 'kappa', 'markers', 'deferred', 'fav', 'pool', 'builds'].includes(section)) continue;
-      if (value === null || value === undefined || value === false || value === 0) delete p[section][key];
-      else p[section][key] = value;
-      if (section === 'tasks' && (value === 'active' || value === 'done') && op.cascade !== false) {
-        markPrereqsDone(p, bundle, key);
-      }
-    }
+    applyOps(p, body.ops, ({ key, value, cascade }) => {
+      if ((value === 'active' || value === 'done') && cascade !== false) markPrereqsDone(p, bundle, key);
+    });
     if (body.reset) {
       const { emptyProgress } = require('./store');
       // после сброса старые логи (например, прошлого вайпа) не должны вернуть квесты обратно
@@ -353,6 +358,7 @@ const ctx = {
     broadcast('mode', { mode, refreshed: true });
   },
   priceHistory: (id) => data.priceHistory(store.mode(), id),
+  tile: (url) => tiles(url),
   svg: async (url) => {
     const u = new URL(url);
     if (!['assets.tarkov.dev', 'raw.githubusercontent.com'].includes(u.hostname) || !u.pathname.endsWith('.svg')) {

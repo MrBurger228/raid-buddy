@@ -58,6 +58,40 @@ assert.deepStrictEqual([...Floors.span(mall, { x: 0, z: 0 }, 25, 34)], [0]);
 assert.deepStrictEqual([...Floors.span(mall, { x: 0, z: 0 }, 20, 40)], [null, 0, 1]);
 assert.strictEqual(Floors.span(mall, { x: 0, z: 0 }), null);
 
+// Поиск лута общий для ПК и телефона: «выключено» — значение, а не пустая отметка
+const { emptyProgress, applyOps, newLootRaid } = require('../src/store');
+const pr = emptyProgress(), t0 = 1790000000000;
+applyOps(pr, [{ section: 'pool', key: GPU, value: true }, { section: 'loot', key: 'on', value: false }, { section: 'loot', key: 'route', value: true }, { section: 'lootDone', key: '1_2_3', value: 1 }, { section: 'logCursor', key: 'x', value: 1 }]);
+assert.deepStrictEqual([pr.pool, pr.loot, pr.lootDone, pr.logCursor], [{ [GPU]: true }, { on: false, route: true }, { '1_2_3': 1 }, '']);
+applyOps(pr, [{ section: 'pool', key: GPU, value: null }, { section: 'tasks', key: 'a', value: false }]);
+assert.deepStrictEqual([pr.pool, pr.tasks], [{}, {}]);
+assert.strictEqual(newLootRaid(pr, t0), true, 'новый рейд сбрасывает «уже был»');
+assert.deepStrictEqual([pr.lootDone, pr.loot.route], [{}, true], 'а список и маршрут остаются');
+applyOps(pr, [{ section: 'lootDone', key: '1_2_3', value: 1 }]);
+assert.strictEqual(newLootRaid(pr, t0 + 5000, true), false, 'тот же рейд после перезапуска программы');
+assert.deepStrictEqual(pr.lootDone, { '1_2_3': 1 });
+assert.strictEqual(newLootRaid(pr, t0 + 60000), true, 'быстро вышел и зашёл снова — рейд новый');
+assert.deepStrictEqual(pr.lootDone, {});
+
+// Снимки этажей: только с tarkov.dev, второй раз — с диска, без сети — старый снимок
+(async () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const { createTiles } = require('../src/tiles');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-tiles-'));
+  let n = 0, code = 200;
+  const get = async () => { n++; if (!code) throw new Error('нет сети'); return new Response(code === 200 ? 'png' : '', { status: code }); };
+  const tile = createTiles(dir, { get }), u = 'https://assets.tarkov.dev/maps/woods/main_0.16/6/1/2.png';
+  for (const bad of ['http://127.0.0.1/maps/a/b/1/1/1.png', 'https://evil.com/maps/a/b/1/1/1.png', 'https://assets.tarkov.dev/maps/../a/b/1/1/1.png', 'https://assets.tarkov.dev@evil.com/maps/a/b/1/1/1.png', null]) await assert.rejects(tile(bad), /запрещённый/);
+  assert.deepStrictEqual((await Promise.all([tile(u), tile(u)])).map(String), ['png', 'png']);
+  await tile(u); assert.strictEqual(n, 1);
+  code = 404; assert.strictEqual(await tile(u.replace('/2.', '/3.')), null);
+  code = 0; await assert.rejects(tile(u.replace('/2.', '/4.')), /нет сети/);
+  fs.utimesSync(path.join(dir, fs.readdirSync(dir)[0]), 0, 0);
+  assert.strictEqual(String(await tile(u)), 'png');
+  fs.rmSync(dir, { recursive: true, force: true });
+  console.log('Проверка снимков этажей пройдена');
+})().catch((e) => { console.error(e); process.exit(1); });
+
 // Текущий рейд по логам: карта, начало и конец
 const { parseLogEntries, interpretEntry, raidFromEvents } = require('../src/gamewatch');
 const v = '1.3.5.1.49322';
