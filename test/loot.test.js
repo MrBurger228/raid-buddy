@@ -42,6 +42,22 @@ assert.deepStrictEqual(r.stops.map((s) => s.p.x), [100, 200, 300]);
 assert.strictEqual(Math.round(r.length), 300);
 assert.strictEqual(L.rankMaps(B, [fx.CUSTOMS], [GPU])[0].count, 3);
 
+// Один этаж обходим целиком, а не скачем вверх-вниз: точки стоят друг над другом парами
+const up = (x, y) => ({ p: { x, y, z: 0 }, pts: [], chance: 0.5 });
+const lv = L.route([up(0, 0), up(5, 9), up(10, 0), up(15, 9)], { x: -5, y: 0, z: 0 }, 4, (p) => (p.y > 5 ? 1 : null)).stops.map((s) => s.p.y);
+assert.deepStrictEqual(lv, [0, 0, 9, 9]);
+
+// Этажи: точка всегда ровно на одном, «Земля» — всё, что не попало ни на какой другой
+const Floors = require('../src/renderer/floors');
+const mall = [{ extents: [{ height: [25, 34], bounds: [[[100, -50], [-100, 50]]] }] }, { extents: [{ height: [34, 1000], bounds: [[[100, -50], [-100, 50]]] }] }];
+const fl = (y, x = 0) => Floors.of(mall, { x, y, z: 0 });
+assert.deepStrictEqual([fl(20), fl(25), fl(33.9), fl(34), fl(28, 500)], [null, 0, 0, 1, null]);
+assert.strictEqual(Floors.of([{ extents: [{ height: [5, 1000] }] }, { extents: [{ height: [8, 11] }] }], { x: 0, y: 9, z: 0 }), 1, 'высоты пересеклись — берём верхний');
+assert.strictEqual(Floors.of(undefined, { x: 0, y: 0, z: 0 }), null);
+assert.deepStrictEqual([...Floors.span(mall, { x: 0, z: 0 }, 25, 34)], [0]);
+assert.deepStrictEqual([...Floors.span(mall, { x: 0, z: 0 }, 20, 40)], [null, 0, 1]);
+assert.strictEqual(Floors.span(mall, { x: 0, z: 0 }), null);
+
 // Текущий рейд по логам: карта, начало и конец
 const { parseLogEntries, interpretEntry, raidFromEvents } = require('../src/gamewatch');
 const v = '1.3.5.1.49322';

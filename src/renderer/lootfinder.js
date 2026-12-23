@@ -93,26 +93,32 @@ const LootFinder = (() => {
   const either = (list) => 1 - list.reduce((s, x) => s * (1 - Math.min(0.999, x.chance)), 1);
   const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
-  // Соседние точки (одна комната) — одна остановка.
-  function stops(pts, radius = 11) {
+  // Соседние точки (одна комната на одном этаже) — одна остановка.
+  function stops(pts, floorOf = () => null, radius = 11) {
     const out = [];
     for (const pt of pts) { // точки уже отсортированы: центр остановки — лучшее место
-      const s = out.find((x) => dist(x.p, pt.p) < radius && Math.abs((x.p.y || 0) - (pt.p.y || 0)) < 3.5);
-      if (s) s.pts.push(pt); else out.push({ p: pt.p, pts: [pt] });
+      const f = floorOf(pt.p);
+      const s = out.find((x) => dist(x.p, pt.p) < radius && Math.abs((x.p.y || 0) - (pt.p.y || 0)) < 3.5 && x.f === f);
+      if (s) s.pts.push(pt); else out.push({ p: pt.p, f, pts: [pt] });
     }
     for (const s of out) { s.chance = either(s.pts); s.key = keyOf(s.p); }
     return out;
   }
   const keyOf = (p) => Math.round(p.x) + '_' + Math.round(p.y || 0) + '_' + Math.round(p.z);
 
-  function pathLen(start, list) {
+  function pathLen(start, list, by = dist) {
     let d = 0, prev = start;
-    for (const s of list) { if (prev) d += dist(prev, s.p); prev = s.p; }
+    for (const s of list) { if (prev) d += by(prev, s.p); prev = s.p; }
     return d;
   }
+  // «Цена» перехода на другой этаж в метрах: до лестницы надо ещё дойти. Поэтому маршрут
+  // сначала обходит один этаж, потом другой, а не скачет между ними.
+  const STAIRS = 60;
   // Маршрут: набираем остановки, где шанс на каждый лишний метр больше всего, и вставляем их туда,
   // где крюк меньше; потом убираем пересечения (2-opt). start — ваша позиция, если она известна.
-  function route(all, start, count) {
+  function route(all, start, count, floorOf = () => null) {
+    const floors = new Map(), fl = (p) => { if (!floors.has(p)) floors.set(p, floorOf(p)); return floors.get(p); };
+    const cost = (a, b) => dist(a, b) + (fl(a) === fl(b) ? 0 : STAIRS);
     const pool = all.slice().sort((a, b) => b.chance - a.chance).slice(0, 120);
     const list = [];
     while (list.length < count && pool.length) {
@@ -120,7 +126,7 @@ const LootFinder = (() => {
       for (const s of pool) {
         for (let i = 0; i <= list.length; i++) {
           const prev = i ? list[i - 1].p : start, next = i < list.length ? list[i].p : null;
-          const extra = (prev ? dist(prev, s.p) : 0) + (next ? dist(s.p, next) : 0) - (prev && next ? dist(prev, next) : 0);
+          const extra = (prev ? cost(prev, s.p) : 0) + (next ? cost(s.p, next) : 0) - (prev && next ? cost(prev, next) : 0);
           const value = s.chance / (extra + 40);
           if (!best || value > best.value) best = { value, s, i };
         }
@@ -133,7 +139,7 @@ const LootFinder = (() => {
       for (let i = 0; i < list.length - 1; i++) {
         for (let j = i + 1; j < list.length; j++) {
           const alt = [...list.slice(0, i), ...list.slice(i, j + 1).reverse(), ...list.slice(j + 1)];
-          if (pathLen(start, alt) < pathLen(start, list) - 0.5) { list.splice(0, list.length, ...alt); improved = true; }
+          if (pathLen(start, alt, cost) < pathLen(start, list, cost) - 0.5) { list.splice(0, list.length, ...alt); improved = true; }
         }
       }
     }
