@@ -171,6 +171,17 @@ function buildNeed() {
   NEED = idx;
 }
 
+// ---------- выходы ----------
+// cond приходит с данными (src/extracts.js): нет — выход без условий
+const exitGroup = (e) => (e.faction === 'pmc' ? (e.cond ? 'pmcif' : 'pmc') : e.faction === 'scav' ? 'scav' : 'shared');
+function exitPopup(e, who) {
+  const c = e.cond, head = `<b>${esc(e.name)}</b><br>Выход: ${who}`;
+  if (e.faction === 'scav') return head;
+  if (!c) return `${head}<div class="exit-cond free">${ic('circle-check', 'sm')} Без условий</div><div class="muted small">Открыт, если есть в вашем списке: в рейде дважды нажмите O.</div>`;
+  return `${head}<div class="exit-cond">${ic(c.ic, 'sm')} ${c.unknown ? 'Не проверен' : 'С условием'}</div><div class="small">${esc(c.t)}</div>
+    ${c.pay ? `<div class="small">Плата: <b>${esc(c.pay)}</b></div>` : ''}${(c.items || []).map((id) => item(id)).filter(Boolean).map((it) => `<div class="row small">${iconImg(it, 'icon sm')}<span class="grow">${esc(it.n)}</span></div>`).join('')}`;
+}
+
 // ---------- карта: дерево отрисовки ----------
 const MapView = (() => {
   let map = null, mapId = null, cfg = null, schema = null, baseTiles = null, floorTiles = null;
@@ -178,7 +189,8 @@ const MapView = (() => {
   let counts = {}, sidx = [], contLayers = [], ruler = null, finder = null;
   // [ключ, название, цвет, включён по умолчанию, раздел]
   const LAYERS = [
-    ['pmc', 'Выходы ЧВК', '#7fc06b', true, 'main'], ['scav', 'Выходы Дикого', '#e3c94f', true, 'main'], ['shared', 'Общие / совместные', '#b58be0', true, 'main'],
+    ['pmc', 'Выходы ЧВК без условий', '#7fc06b', true, 'main'], ['pmcif', 'Выходы ЧВК с условием', '#ff9b3d', true, 'main'],
+    ['scav', 'Выходы Дикого', '#e3c94f', true, 'main'], ['shared', 'Общие / совместные', '#b58be0', true, 'main'],
     ['transits', 'Переходы на другие карты', '#5fd0d6', true, 'main'], ['quests', 'Цели квестов', '#ff8c3a', true, 'main'],
     ['squad', 'Отряд и его метки', '#ff7ab6', true, 'main'], ['custom', 'Мои метки', '#4fb3ff', true, 'main'], ['trail', 'Мой путь', '#ffd75e', true, 'main'], ['labels', 'Названия мест', '#ffffff', true, 'main'],
     ['bosses', 'Боссы', '#e0534a', true, 'danger'], ['hazards', 'Опасные зоны', '#d9433a', true, 'danger'], ['snipers', 'Снайперы-Дикие', '#d36bd3', false, 'danger'],
@@ -192,7 +204,7 @@ const MapView = (() => {
   ];
   const SECTIONS = [['main', 'Основное'], ['danger', 'Опасности'], ['doors', 'Двери и рубильники'], ['loot', 'Лут на полу (где может лежать)'], ['cont', 'Контейнеры']];
   const ALWAYS = ['quests', 'custom', 'trail', 'labels'];
-  const LAYER_IC = { squad: 'users', pmc: 'door-open', scav: 'door-open', shared: 'door-open', transits: 'arrow-left-right', quests: 'target', bosses: 'skull',
+  const LAYER_IC = { squad: 'users', pmc: 'door-open', pmcif: 'key-round', scav: 'door-open', shared: 'door-open', transits: 'arrow-left-right', quests: 'target', bosses: 'skull',
     keys: 'key-round', hazards: 'triangle-alert', labels: 'info', custom: 'star', trail: 'footprints', spawns: 'user', stationary: 'crosshair',
     snipers: 'crosshair', switches: 'zap', l_valuables: 'gem', l_tech: 'cpu', l_keys: 'key-round', l_meds: 'pill', l_bpdocs: 'file-text',
     l_weapons: 'swords', l_ammo: 'ammo', l_gear: 'shield', l_food: 'utensils', l_flyer: 'image', l_other: 'package' };
@@ -211,6 +223,7 @@ const MapView = (() => {
     'scav-body': ['ghost', '#b7b7a4'], 'lab-technician-body': ['ghost', '#d5d9e6'], 'shturmans-stash': ['gem', '#f0c75e'],
   };
   const contLook = (cid) => CONT_LOOK[(B.containerKinds || {})[cid]] || ['box', '#b08a5e'];
+  const layerColor = (k) => (LAYERS.find((l) => l[0] === k) || [])[2];
   const allLayers = () => LAYERS.concat(contLayers);
   const layerIc = (k) => LAYER_IC[k] || (k.startsWith('c_') ? contLook(k.slice(2))[0] : 'circle');
   const layerSw = (k, color) => `<span class="sw ${k.startsWith('c_') ? 'sq' : ''}" style="background:${color}">${ic(layerIc(k))}</span>`;
@@ -491,12 +504,12 @@ const MapView = (() => {
     if (rooms) rooms.setOpacity(!layer ? 1 : layer.svgLayer ? 0 : 0.3);
   }
 
-  function dot(color, size = 14, text = '') {
-    return L.divIcon({ className: '', iconSize: [size, size], iconAnchor: [size / 2, size / 2],
-      html: `<div class="mk" style="width:${size}px;height:${size}px;background:${color}">${ICONS[text] ? ic(text) : text}</div>` });
+  function dot(color, size = 14, text = '', tag = '', dx = 0) {
+    return L.divIcon({ className: '', iconSize: [size, size], iconAnchor: [size / 2 - dx, size / 2],
+      html: `<div class="mk" style="width:${size}px;height:${size}px;background:${color}">${ICONS[text] ? ic(text) : text}${tag ? `<span class="mk-tag">${esc(tag)}</span>` : ''}</div>` });
   }
-  function addMarker(group, p, color, popup, { size = 14, text = '', label = '', search = '' } = {}) {
-    const m = L.marker(pos(p), { icon: dot(color, size, text), riseOnHover: true });
+  function addMarker(group, p, color, popup, { size = 14, text = '', label = '', search = '', tag = '', z = 0, dx = 0 } = {}) {
+    const m = L.marker(pos(p), { zIndexOffset: z, icon: dot(color, size, text, tag, dx), riseOnHover: true });
     if (popup) m.bindPopup(popup);
     if (label) m.bindTooltip(esc(label), { permanent: false, direction: 'top', offset: [0, -6] });
     m.addTo(groups[group]);
@@ -731,10 +744,14 @@ const MapView = (() => {
       if (layersState()[k] && !hiddenByFinder(k)) groups[k].addTo(map);
     }
 
+    // Выходы ЧВК и Дикого часто стоят в одной точке: сдвигаем Дикого вбок. Непроверенный рядом с обычным — тоже, и без подписи
+    const near = (e, r) => m.extracts.some((x) => x !== e && x.faction !== 'scav' && !(x.cond && x.cond.unknown) && Math.hypot(x.position.x - e.position.x, x.position.z - e.position.z) < r);
     for (const e of m.extracts) {
-      const g = e.faction === 'pmc' ? 'pmc' : e.faction === 'scav' ? 'scav' : 'shared';
-      const color = { pmc: '#7fc06b', scav: '#e3c94f', shared: '#b58be0' }[g];
-      addMarker(g, e.position, color, `<b>${esc(e.name)}</b><br>Выход: ${{ pmc: 'ЧВК', scav: 'Дикий', shared: 'общий / совместный' }[g]}`, { size: 24, text: 'door-open', label: e.name, search: e.name + ' выход' });
+      const unknown = !!(e.cond && e.cond.unknown), g = exitGroup(e), who = { pmc: 'ЧВК', pmcif: 'ЧВК', scav: 'Дикий', shared: 'общий для ЧВК и Дикого' }[g];
+      const at = e.cond && e.cond.outside ? { x: e.position.x, z: e.position.z } : e.position; // без высоты метка видна на всех этажах
+      addMarker(g, at, layerColor(g), exitPopup(e, who), { size: 24, text: e.cond ? e.cond.ic : 'door-open', tag: e.cond && !(unknown && near(e, 40)) ? e.cond.s : '', label: e.name,
+        z: g === 'scav' || unknown ? 0 : e.cond ? 500 : 600, dx: (g === 'scav' || unknown) && near(e, 15) ? 18 : 0,
+        search: `${e.name} выход ${g === 'scav' ? '' : e.cond ? 'с условием ' + e.cond.s : 'без условий'}` });
     }
     for (const t of m.transits) addMarker('transits', t.position, '#5fd0d6', `<b>${esc(t.name)}</b><br>Переход на: ${esc(mapName(t.to))}`, { size: 24, text: 'arrow-left-right', label: t.name });
     for (const h of m.hazards) {
@@ -1216,9 +1233,9 @@ function viewOverview() {
       ${Object.keys(p.bring).length ? `<h3 style="margin-top:14px">Взять с собой</h3><div class="row">${Object.entries(p.bring).map(([id, n]) => `<span class="pill">${iconImg(item(id), 'icon sm')} ${esc(item(id).s)} ×${n}</span>`).join('')}</div>` : ''}
       ${p.keys.length ? `<h3 style="margin-top:14px">Ключи</h3><div class="row">${p.keys.map((id) => `<span class="pill">${iconImg(item(id), 'icon sm')} ${esc(item(id).n)} <span class="muted">${rub(fleaPrice(item(id)))}</span></span>`).join('')}</div>` : ''}
       <h3 style="margin-top:14px">Выходы</h3>
-      <div class="small">${['pmc', 'scav', 'shared'].map((f) => {
-        const list = m.extracts.filter((e) => (f === 'shared' ? !['pmc', 'scav'].includes(e.faction) : e.faction === f));
-        return list.length ? `<div style="margin-bottom:4px"><b>${{ pmc: 'ЧВК', scav: 'Дикий', shared: 'Общие' }[f]}:</b> ${list.map((e) => esc(e.name)).join(' · ')}</div>` : '';
+      <div class="small">${['pmc', 'pmcif', 'shared', 'scav'].map((f) => {
+        const list = m.extracts.filter((e) => exitGroup(e) === f);
+        return list.length ? `<div style="margin-bottom:4px"><b>${{ pmc: 'ЧВК без условий', pmcif: 'ЧВК с условием', scav: 'Дикий', shared: 'Общие' }[f]}:</b> ${list.map((e) => esc(e.name) + (e.cond ? ` <span class="muted">(${esc(e.cond.s.toLowerCase())})</span>` : '')).join(' · ')}</div>` : '';
       }).join('')}</div></div>`;
   }
   const goons = (B.goons || []).filter((g) => g.t && B.maps[g.map]).sort((a, b) => b.t - a.t);

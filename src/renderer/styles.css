@@ -192,6 +192,10 @@ kbd { font-family: var(--font-head); font-size: 12px; background: var(--panel3);
 .layer-toggle .sw .i { width: 13px; height: 13px; stroke-width: 2.6; }
 .layer-toggle input { margin-left: auto; }
 .mk { border-radius: 50%; border: 2px solid rgba(10, 11, 8, .9); box-shadow: 0 1px 6px rgba(0,0,0,.6); display: grid; place-items: center; color: #0d0e0b; transition: opacity .15s, transform .12s; }
+.mk { position: relative; }
+.mk-tag { position: absolute; top: 100%; left: 50%; transform: translate(-50%, 3px); padding: 1px 5px; border-radius: 5px; background: rgba(13,14,11,.88); color: #fff; font: 650 10px/1.35 var(--font); white-space: nowrap; pointer-events: none; }
+.exit-cond { display: flex; align-items: center; gap: 5px; margin: 6px 0 3px; font-weight: 650; color: #ff9b3d; }
+.exit-cond.free { color: #7fc06b; }
 .mk:hover { transform: scale(1.18); }
 .mk .i { width: 62%; height: 62%; stroke-width: 2.6; }
 .mk.off { opacity: .25; }
