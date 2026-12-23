@@ -174,7 +174,7 @@ function buildNeed() {
 // ---------- карта: дерево отрисовки ----------
 const MapView = (() => {
   let map = null, mapId = null, cfg = null, schema = null, baseTiles = null, floorTiles = null;
-  let groups = {}, playerMarker = null, markersMeta = [], canvas = null, squadMeta = [], dots = [], labels = [], lootPerFloor = {}, lootedAt = null;
+  let groups = {}, playerMarker = null, markersMeta = [], canvas = null, squadMeta = [], dots = [], labels = [], lootPerFloor = {}, lootedAt = null, rooms = null;
   let counts = {}, sidx = [], contLayers = [], ruler = null, finder = null;
   // [ключ, название, цвет, включён по умолчанию, раздел]
   const LAYERS = [
@@ -376,7 +376,88 @@ const MapView = (() => {
       img.onerror = () => toast('Не удалось показать схему карты');
       img.src = this.url(floor, faded);
     }
+    // Маска: где на схеме здания (groups — id групп в SVG). Canvas в координатах viewBox, k — точек на единицу.
+    mask(groups) {
+      const root = this.doc.cloneNode(true), ns = 'http://www.w3.org/2000/svg';
+      const keep = groups.map((id) => root.querySelector('#' + id)).filter(Boolean);
+      if (!keep.length) return Promise.resolve(null);
+      root.replaceChildren(...keep);
+      const style = document.createElementNS(ns, 'style');
+      style.textContent = '*{fill:#fff!important;stroke:none!important;filter:none!important}';
+      root.prepend(style);
+      const k = (L.Browser.mobile ? 2048 : 4096) / Math.max(this.vb[2], this.vb[3]);
+      root.setAttribute('viewBox', this.vb.join(' ')); root.setAttribute('width', this.vb[2] * k); root.setAttribute('height', this.vb[3] * k);
+      const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(root)], { type: 'image/svg+xml' }));
+      return new Promise((res) => {
+        const img = new Image();
+        img.onload = () => {
+          const c = document.createElement('canvas');
+          c.width = Math.round(this.vb[2] * k); c.height = Math.round(this.vb[3] * k);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          URL.revokeObjectURL(url);
+          // уменьшенная копия отвечает на вопрос «есть ли здесь здания», не читая точки большой картинки
+          const q = 16, w = Math.ceil(c.width / q), h = Math.ceil(c.height / q), small = document.createElement('canvas');
+          small.width = w; small.height = h;
+          const g = small.getContext('2d', { willReadFrequently: true });
+          g.drawImage(c, 0, 0, c.width / q, c.height / q);
+          const px = g.getImageData(0, 0, w, h).data;
+          const any = (x, y, n) => {
+            for (let j = Math.max(0, Math.floor(y / q)); j <= Math.min(h - 1, (y + n) / q); j++) for (let i = Math.max(0, Math.floor(x / q)); i <= Math.min(w - 1, (x + n) / q); i++) if (px[(j * w + i) * 4 + 3]) return true;
+            return false;
+          };
+          res({ c, k, any });
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); res(null); };
+        img.src = url;
+      });
+    }
+    // Прямоугольник, который схема занимает на экране при масштабе z (внутри area она вписана с сохранением пропорций)
+    rect(z) {
+      const a = map.project(this.area.getNorthWest(), z), b = map.project(this.area.getSouthEast(), z);
+      const w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y), s = Math.min(w / this.vb[2], h / this.vb[3]);
+      return { x: Math.min(a.x, b.x) + (w - this.vb[2] * s) / 2, y: Math.min(a.y, b.y) + (h - this.vb[3] * s) / 2, s };
+    }
     free() { Object.values(this.images).forEach((u) => URL.revokeObjectURL(u)); this.images = {}; }
+  }
+
+  // ---- комнаты внутри зданий ----
+  // На части карт в схеме здания залиты сплошным: планов комнат в ней нет. Зато у tarkov.dev есть снимки этажей
+  // в разрезе — те же, что в режиме «Спутник». Берём из них только то, что внутри зданий, и кладём поверх схемы.
+  const ROOM_GROUPS = { interchange: ['Structure', 'Garage', 'Buildings'], reserve: ['Buildings'], woods: ['Buildings'] };
+  const RoomTiles = L.GridLayer.extend({
+    createTile(at, done) {
+      const n = this.getTileSize().x, tile = document.createElement('canvas');
+      tile.width = tile.height = n;
+      const { mask, src } = this.options, g = tile.getContext('2d');
+      if (mask) {
+        const r = schema.rect(at.z), k = mask.k / r.s, x = (at.x * n - r.x) * k, y = (at.y * n - r.y) * k;
+        if (!mask.any(x, y, n * k)) { setTimeout(() => done(null, tile), 0); return tile; } // зданий здесь нет — картинку не качаем
+        g.drawImage(mask.c, x, y, n * k, n * k, 0, 0, n, n);
+        g.globalCompositeOperation = 'source-in';
+      }
+      const img = new Image();
+      img.onload = () => {
+        g.filter = 'saturate(.45) brightness(1.55)'; // снимки тёмные и пёстрые, а схема светлая и спокойная
+        g.drawImage(img, 0, 0, n, n); done(null, tile);
+      };
+      img.onerror = () => { g.clearRect(0, 0, n, n); done(null, tile); };
+      img.src = L.Util.template(src, at);
+      return tile;
+    },
+  });
+  const roomTiles = (src, mask = null) => new RoomTiles({
+    src, mask, pane: 'rooms', tileSize: cfg.tileSize || 256, bounds: getBounds(cfg.bounds), maxZoom: Math.max(7, cfg.maxZoom), maxNativeZoom: cfg.maxZoom,
+  }).addTo(map);
+  function roomsBuild(id) {
+    const groups = ROOM_GROUPS[B.maps[id].nn];
+    if (!groups || !cfg.tilePath) return;
+    const own = schema;
+    own.mask(groups).then((mask) => { if (mask && map && schema === own) { rooms = roomTiles(cfg.tilePath, mask); rooms.bringToBack(); roomsFade(); } });
+  }
+  // На чужом этаже земля приглушена; если этаж нарисован в самой схеме, комнаты земли закрыли бы его — прячем
+  function roomsFade() {
+    const layer = floorNow() === null ? null : cfg.layers[floorNow()];
+    if (rooms) rooms.setOpacity(!layer ? 1 : layer.svgLayer ? 0 : 0.3);
   }
 
   function dot(color, size = 14, text = '') {
@@ -509,6 +590,8 @@ const MapView = (() => {
     if (schema) schema.setFloor(layer ? layer.svgLayer || null : null, !!layer && !layer.show);
     if (floorTiles) { map.removeLayer(floorTiles); floorTiles = null; }
     if (baseTiles) baseTiles.setOpacity(layer ? 0.35 : 1);
+    roomsFade();
+    if (schema && layer && layer.tilePath && !layer.svgLayer) floorTiles = roomTiles(layer.tilePath); // этажа нет в схеме, но есть снимок
     if (baseTiles && layer && layer.tilePath) {
       floorTiles = L.tileLayer(layer.tilePath, {
         tileSize: cfg.tileSize || 256, bounds: getBounds(cfg.bounds), maxZoom: Math.max(7, cfg.maxZoom), maxNativeZoom: cfg.maxZoom,
@@ -578,7 +661,7 @@ const MapView = (() => {
     const host = $('#leaflet');
     if (schema) schema.free();
     if (map) { map.remove(); map = null; }
-    groups = {}; markersMeta = []; dots = []; labels = []; lootPerFloor = {}; lootedAt = null; playerMarker = null; schema = null; baseTiles = null; floorTiles = null;
+    groups = {}; markersMeta = []; dots = []; labels = []; lootPerFloor = {}; lootedAt = null; rooms = null; playerMarker = null; schema = null; baseTiles = null; floorTiles = null;
     counts = {}; sidx = []; ruler = null; finder = null;
     const ctypes = {};
     for (const c of (m && m.containers) || []) ctypes[c.c] = (ctypes[c.c] || 0) + 1;
@@ -592,8 +675,8 @@ const MapView = (() => {
       minZoom: cfg.minZoom || 1, maxZoom, maxBounds: scaledBounds(cfg.bounds, 1.5), zoomControl: false,
     });
     // Порядок снизу вверх: схема → зоны → мелкие значки → крупные метки. Раньше схема ложилась поверх значков лута.
-    for (const [name, z] of [['schemaBase', 150], ['schema', 160], ['dots', 420], ['routeLine', 430]]) map.createPane(name).style.zIndex = z;
-    map.getPane('schemaBase').style.pointerEvents = 'none'; map.getPane('routeLine').style.pointerEvents = 'none';
+    for (const [name, z] of [['schemaBase', 150], ['schema', 160], ['rooms', 170], ['dots', 420], ['routeLine', 430]]) map.createPane(name).style.zIndex = z;
+    map.getPane('schemaBase').style.pointerEvents = 'none'; map.getPane('rooms').style.pointerEvents = 'none'; map.getPane('routeLine').style.pointerEvents = 'none';
     canvas = L.canvas({ padding: 0.4, pane: 'dots', tolerance: L.Browser.mobile ? 8 : 2 });
     const bounds = getBounds(cfg.bounds);
     const useSat = S.settings.mapStyle === 'sat' && cfg.tilePath;
@@ -605,6 +688,7 @@ const MapView = (() => {
         const area = cfg.svgBounds ? getBounds(cfg.svgBounds) : bounds;
         schema = new Schema(txt, cfg.svgLayer, area);
         setFloor(ui.map.floor ?? null);
+        roomsBuild(id);
       }).catch(() => toast('Не удалось загрузить схему карты'));
     }
     map.fitBounds(bounds);
@@ -2007,7 +2091,7 @@ function viewSettings() {
       <div class="row" style="margin-top:8px"><button class="small" data-act="checkUpdate">Проверить сейчас</button><span class="small muted" id="updText">${updateText()}</span></div>
     </div>
     <div class="card"><h3>Данные</h3>
-      <div class="small muted">Данные игры и цены берутся из открытого API tarkov.dev и обновляются автоматически (цены — раз в 30 минут). Последнее обновление: ${new Date(B.updated).toLocaleString('ru-RU')}.</div>
+      <div class="small muted">Данные игры и цены берутся из открытого API tarkov.dev и обновляются автоматически (цены — раз в 30 минут). Схемы карт: tarkov-dev-svg-maps (Shebuka и участники), лицензия CC BY-NC-SA 4.0. Последнее обновление: ${new Date(B.updated).toLocaleString('ru-RU')}.</div>
       <div class="row" style="margin-top:10px"><button data-act="refresh">Обновить сейчас</button><button data-act="resetProgress">Сбросить прогресс (${s.gameMode === 'pve' ? 'PvE' : 'PvP'})</button></div>
     </div>
     <div class="card"><h3>Журнал</h3><div class="logbox" id="logbox">${(S.logs || []).map(esc).join('\n')}</div></div>
