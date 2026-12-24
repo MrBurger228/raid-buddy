@@ -2,6 +2,8 @@
 'use strict';
 
 const QUICK = location.hash === '#quick';
+const NET = window.RB_NET || null; // приложение для Android: данные хранятся и на телефоне, см. mobile/www/net.js
+const request = NET ? NET.fetch : (path, opt) => fetch(path, opt);
 const IN_APP = /RaidBuddyApp/.test(navigator.userAgent); // открыто в приложении для Android
 let B = null;          // игровые данные (бандл)
 let S = null;          // состояние: settings, progress, raid, status, logs
@@ -42,15 +44,28 @@ async function api(path, body, ms = 0) {
   try {
     const opt = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
     if (ctl) opt.signal = ctl.signal;
-    const res = await fetch(path, opt);
+    const res = await request(path, opt);
     if (!res.ok) throw Object.assign(new Error((await res.json().catch(() => ({}))).error || res.statusText), { status: res.status });
     return await res.json();
   } finally { clearTimeout(timer); }
 }
-const setProgress = (ops) => api('/api/progress', { ops }, 10000).then((r) => { S.progress = r.progress; onProgress(); }, (e) => {
+// Приложение на телефоне без связи: отметка остаётся у себя и уйдёт на компьютер, когда он появится.
+let toldLater = false;
+function progressLater(ops) {
+  Ops.apply(S.progress, ops);
+  NET.queue(ops, S.settings.gameMode || 'regular', S.progress.lootRaid);
+  onProgress(); keepSoon();
+  if (!toldLater) { toldLater = true; toast('Сохранено на телефоне. Отправлю на компьютер, когда он появится', 'check', 3500); }
+}
+// Копия состояния на телефоне: не чаще раза в полторы секунды
+let keepTimer = 0;
+const keepNow = () => { clearTimeout(keepTimer); keepTimer = 0; if (NET && S) NET.keepState(S); };
+const keepSoon = () => { if (NET && !keepTimer) keepTimer = setTimeout(keepNow, 1500); };
+const setProgress = (ops) => (NET && NET.down ? Promise.resolve().then(() => progressLater(ops)) : api('/api/progress', { ops }, 10000).then((r) => { S.progress = r.progress; onProgress(); keepSoon(); }, (e) => {
+  if (NET && !e.status) { progressLater(ops); return; }
   toast('Отметка не сохранилась: нет связи с компьютером', 'wifi-off', 3500);
   throw e;
-});
+}));
 const setSettings = (patch) => api('/api/settings', patch).then((r) => { if (r.settings) Object.assign(S.settings, r.settings); applyTheme(); });
 const openUrl = (url) => {
   if (S && !S.remote) api('/api/action', { type: 'openExternal', url }); else window.open(url, '_blank');
@@ -345,6 +360,42 @@ const MapView = (() => {
   // Раньше SVG вставлялся в страницу живьём: тысячи фигур с фильтром цвета перерисовывались при движении карты.
   // Теперь схема — одна картинка: браузер рисует её в стороне от интерфейса, а при сдвиге просто двигает.
   // Под ней лежит небольшая заранее нарисованная копия, чтобы при быстром движении не было пустых мест.
+  const LITE = L.Browser.mobile;
+  // Leaflet меняет размер картинки на каждом кадре, пока карту масштабируют двумя пальцами, и схема каждый раз рисуется
+  // заново. Пока пальцы на экране, растягиваем готовую картинку, а чёткую рисуем один раз, когда их отпустили.
+  const SchemaOverlay = L.SVGOverlay.extend({
+    getEvents() { return { zoom: this._stretch, zoomend: this._reset, viewreset: this._reset, ...(this._zoomAnimated ? { zoomanim: this._animateZoom } : {}) }; },
+    _reset() { this._drawn = map.getZoom(); L.SVGOverlay.prototype._reset.call(this); },
+    _stretch() { const at = L.bounds(map.latLngToLayerPoint(this._bounds.getNorthWest()), map.latLngToLayerPoint(this._bounds.getSouthEast())); L.DomUtil.setTransform(this._image, at.min, map.getZoomScale(map.getZoom(), this._drawn)); },
+    _animateZoom(e) { L.DomUtil.setTransform(this._image, map._latLngBoundsToNewLayerBounds(this._bounds, e.zoom, e.center).min, map.getZoomScale(e.zoom, this._drawn)); },
+  });
+  if (LITE) L.Marker.include({
+    // Leaflet кладёт каждую метку отдельным слоем видеокарты — на карте их под сотню. Без «3d» они лежат в одном.
+    _setPos(p) {
+      if (this._icon) { this._icon._leaflet_pos = p; this._icon.style.transform = `translate(${p.x}px,${p.y}px)`; }
+      this._zIndex = p.y + this.options.zIndexOffset;
+      this._resetZIndex();
+    },
+    getEvents() { return { viewreset: this.update, zoomend: this.update }; },
+  });
+  // Пока карту масштабируют, метки растягиваются вместе с ней одним движением, а обычный размер возвращают,
+  // когда растянулись на треть, и в конце. Переставлять каждую на каждом кадре телефону тяжело. Мелкие значки лута Leaflet и так двигает таким же способом.
+  function markersAsOne() {
+    if (!LITE) return;
+    const pane = map.getPane('markerPane');
+    let z = map.getZoom(), from = map.getPixelOrigin();
+    pane.classList.add('leaflet-zoom-animated');
+    pane.style.willChange = 'transform'; // отдельный слой: при сдвиге и масштабе видеокарта его только двигает
+    const move = (zoom, origin) => { const k = map.getZoomScale(zoom, z); L.DomUtil.setTransform(pane, from.multiplyBy(k).subtract(origin), k); };
+    const settle = () => { z = map.getZoom(); from = map.getPixelOrigin(); pane.style.transform = ''; };
+    map.on('zoom', () => {
+      const k = map.getZoomScale(map.getZoom(), z);
+      if (k < 1.33 && k > 0.75) { move(map.getZoom(), map.getPixelOrigin()); return; }
+      settle(); map.eachLayer((l) => { if (l instanceof L.Marker) l.update(); });
+    });
+    map.on('zoomanim', (e) => move(e.zoom, map._getNewPixelOrigin(e.center, e.zoom)));
+    map.on('zoomend viewreset', settle);
+  }
   const clampByte = (v) => Math.max(0, Math.min(255, Math.round(v)));
   // приглушённые цвета (saturate .72, brightness .95) записываем прямо в SVG — фильтр на каждый кадр не нужен
   function calm(hex) {
@@ -379,12 +430,12 @@ const MapView = (() => {
       img.className = 'schema-img'; img.alt = '';
       img.onload = () => {
         if (!map || schema !== this || this.key !== key) return;
-        const side = L.Browser.mobile ? 1200 : 2000, k = side / Math.max(this.vb[2], this.vb[3]);
+        const side = LITE ? 1200 : 2000, k = side / Math.max(this.vb[2], this.vb[3]);
         const c = document.createElement('canvas');
         c.width = Math.round(this.vb[2] * k); c.height = Math.round(this.vb[3] * k); c.className = 'schema-img';
         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
         const old = this.over;
-        this.over = [L.svgOverlay(c, this.area, { pane: 'schemaBase' }).addTo(map), L.svgOverlay(img, this.area, { pane: 'schema' }).addTo(map)];
+        this.over = [new SchemaOverlay(c, this.area, { pane: 'schemaBase' }).addTo(map), new SchemaOverlay(img, this.area, { pane: 'schema' }).addTo(map)];
         old.forEach((o) => o.remove());
         c.classList.toggle('under', faded); // полупрозрачная земля не должна складываться сама с собой
       };
@@ -393,18 +444,18 @@ const MapView = (() => {
     }
     // Контуры зданий (groups — id групп в SVG) и быстрый ответ «есть ли здания в этом квадрате»
     mask(groups) {
-      const paths = groups.flatMap((id) => [...this.doc.querySelectorAll('#' + id + ' path')]).map((p) => new Path2D(p.getAttribute('d')));
-      if (!paths.length) return null;
+      const d = groups.flatMap((id) => [...this.doc.querySelectorAll('#' + id + ' path')]).map((p) => p.getAttribute('d'));
+      if (!d.length) return null;
       const k = 256 / Math.max(this.vb[2], this.vb[3]), w = Math.ceil(this.vb[2] * k), h = Math.ceil(this.vb[3] * k);
       const g = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true });
       g.setTransform(k, 0, 0, k, -this.vb[0] * k, -this.vb[1] * k);
-      for (const p of paths) g.fill(p);
+      for (const p of d) g.fill(new Path2D(p));
       const px = g.getImageData(0, 0, w, h).data;
       const any = (x, y, size) => {
         for (let j = Math.max(0, Math.floor(y * k)); j <= Math.min(h - 1, (y + size) * k); j++) for (let i = Math.max(0, Math.floor(x * k)); i <= Math.min(w - 1, (x + size) * k); i++) if (px[(j * w + i) * 4 + 3]) return true;
         return false;
       };
-      return { paths, any };
+      return { d, any };
     }
     // Прямоугольник, который схема занимает на экране при масштабе z (внутри area она вписана с сохранением пропорций)
     rect(z) {
@@ -419,82 +470,107 @@ const MapView = (() => {
   // На части карт в схеме здания залиты сплошным: планов комнат в ней нет. Зато у tarkov.dev есть снимки этажей
   // в разрезе — те же, что в режиме «Спутник». Берём из них только то, что внутри зданий, и кладём поверх схемы.
   const ROOM_GROUPS = { interchange: ['Structure', 'Garage', 'Buildings'], reserve: ['Buildings'], woods: ['Buildings'] };
-  const loadTile = (src, z, x, y) => new Promise((res) => {
-    const img = new Image();
-    img.src = '/api/tile?url=' + encodeURIComponent(L.Util.template(src, { z, x, y }));
-    img.decode().then(() => res(img), () => res(null)); // decode распаковывает картинку в стороне и не дёргает карту
-  });
-  // Квадраты рисуем понемногу между кадрами, чтобы карта двигалась плавно. Сначала те, что нужны на текущем масштабе.
-  const queue = [];
-  let queued = false;
-  function drawNext() {
-    const t = performance.now();
-    while (queue.length && performance.now() - t < 10) {
-      const i = queue.findIndex((q) => q.now());
-      try { queue.splice(Math.max(0, i), 1)[0].draw(); } catch (err) { console.warn('Снимок этажа:', err); }
+  const loadTile = (src, z, x, y) => request('/api/tile?url=' + encodeURIComponent(L.Util.template(src, { z, x, y }))).then((r) => (r.ok ? r.blob() : null), () => null);
+  // Рисование квадрата. Функция самодостаточная: она работает в отдельном потоке, чтобы карта в это время не дёргалась.
+  // parts — части снимка, size — сторона квадрата в точках, f — во сколько раз снимок подробнее, paths — контуры зданий.
+  async function drawRoom({ parts, size, q, f, at, paths, m }) {
+    const make = (n) => new OffscreenCanvas(n, n), full = size + q; // на пиксель шире соседа: иначе при дробном масштабе между квадратами видны щели
+    for (const p of parts) p.img = await createImageBitmap(p.blob).catch(() => null);
+    const good = parts.filter((p) => p.img);
+    if (!good.length) return null;
+    const up = Math.max(1, size / f / good[0].img.width), blurry = up > 1.05;
+    const pic = make(full), p = pic.getContext('2d', { willReadFrequently: blurry });
+    p.imageSmoothingQuality = 'high';
+    p.filter = 'saturate(.45) brightness(1.55)'; // снимки тёмные и пёстрые, а схема светлая и спокойная
+    for (const { img, i, j } of good) {
+      if (f >= 1) { p.drawImage(img, i * size / f, j * size / f, size / f, size / f); } else {
+        const part = img.width * f; // нужен только кусок снимка
+        p.drawImage(img, (at.x * f % 1) * img.width, (at.y * f % 1) * img.width, part, part, 0, 0, size, size);
+      }
+      img.close();
     }
-    queued = queue.length > 0;
-    if (queued) setTimeout(drawNext, 12);
-  }
-  function inTurn(now, draw) {
-    queue.push({ now, draw });
-    if (!queued) { queued = true; setTimeout(drawNext, 0); }
-  }
-  // Снимок крупнее, чем он есть, не сделать, но мыло убрать можно: стены на снимке прозрачные, и их край
-  // делаем снова резким, а рисунку внутри возвращаем контраст мелких деталей. up — во сколько раз растянули.
-  function sharpen(c, up) {
-    const w = c.width, h = c.height, soft = Object.assign(document.createElement('canvas'), { width: w, height: h });
-    const s = soft.getContext('2d', { willReadFrequently: true });
-    s.filter = `blur(${up * 0.7}px)`; s.drawImage(c, 0, 0);
-    const g = c.getContext('2d'), a = g.getImageData(0, 0, w, h), d = a.data, b = s.getImageData(0, 0, w, h).data;
-    for (let i = 0; i < d.length; i += 4) {
-      if (!d[i + 3]) continue;
-      for (let j = i; j < i + 3; j++) d[j] += (d[j] - b[j]) * 0.9;
-      d[i + 3] = (d[i + 3] - 128) * up * 1.6 + 128;
+    p.filter = 'none';
+    p.drawImage(pic, size - 1, 0, 1, size, size, 0, q, size); p.drawImage(pic, 0, size - 1, full, 1, 0, size, full, q);
+    if (blurry) {
+      // Снимок крупнее, чем он есть, не сделать, но мыло убрать можно: стены на снимке прозрачные, и их край
+      // делаем снова резким, а рисунку внутри возвращаем контраст мелких деталей. up — во сколько раз растянули.
+      const s = make(full).getContext('2d', { willReadFrequently: true });
+      s.filter = `blur(${up * 0.7}px)`; s.drawImage(pic, 0, 0);
+      const a = p.getImageData(0, 0, full, full), d = a.data, b = s.getImageData(0, 0, full, full).data;
+      for (let i = 0; i < d.length; i += 4) {
+        if (!d[i + 3]) continue;
+        for (let j = i; j < i + 3; j++) d[j] += (d[j] - b[j]) * 0.9;
+        d[i + 3] = (d[i + 3] - 128) * up * 1.6 + 128;
+      }
+      p.putImageData(a, 0, 0);
     }
-    g.putImageData(a, 0, 0);
+    const out = make(full), g = out.getContext('2d');
+    if (paths) {
+      g.setTransform(...m);
+      for (const d of paths) g.fill(new Path2D(d));
+      g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-in';
+    }
+    g.drawImage(pic, 0, 0);
+    return out.transferToImageBitmap();
+  }
+  // Очередь к потоку: сначала квадраты, которые нужны на текущем масштабе; уехавшие с экрана пропускаем
+  const roomQueue = [];
+  let roomWorker = null, roomBusy = null;
+  function roomNext() {
+    if (roomBusy) return;
+    while (roomQueue.length) {
+      const job = roomQueue.splice(Math.max(0, roomQueue.findIndex((q) => q.now())), 1)[0];
+      if (!job.alive()) { job.done(null); continue; }
+      if (!roomWorker) {
+        roomWorker = new Worker(URL.createObjectURL(new Blob([`const drawRoom = ${drawRoom};
+          onmessage = (e) => drawRoom(e.data).catch(() => null).then((r) => postMessage(r, r ? [r] : []));`], { type: 'text/javascript' })));
+        const end = (r) => { const b = roomBusy; roomBusy = null; if (b) b.done(r); roomNext(); };
+        roomWorker.onmessage = (e) => end(e.data);
+        roomWorker.onerror = (e) => { console.warn('Снимок этажа:', e.message); end(null); };
+      }
+      roomBusy = job;
+      roomWorker.postMessage(job.data);
+      return;
+    }
+  }
+  // Готовые квадраты держим под рукой: вернулись на то же место — рисовать заново не нужно
+  const roomDone = new Map();
+  function roomKeep(key, tile) {
+    roomDone.delete(key); roomDone.set(key, tile);
+    for (const [k, t] of roomDone) { if (roomDone.size <= 40) break; if (!t.isConnected) roomDone.delete(k); }
   }
   const RoomTiles = L.GridLayer.extend({
     createTile(at, done) {
-      const n = this.getTileSize().x, tile = document.createElement('canvas'), { mask, src, native } = this.options;
-      const box = mask && schema.rect(at.z);
-      if (mask && !mask.any((at.x * n - box.x) / box.s + schema.vb[0], (at.y * n - box.y) / box.s + schema.vb[1], n / box.s)) { setTimeout(() => done(null, tile), 0); return tile; } // зданий здесь нет — снимок не качаем
+      const n = this.getTileSize().x, { mask, src, native } = this.options, box = mask && schema.rect(at.z);
       const q = (window.devicePixelRatio || 1) > 1.1 ? 2 : 1, size = n * q; // на плотном экране берём снимок вдвое подробнее
-      const z = Math.min(native, at.z + q - 1), f = 2 ** (z - at.z), jobs = [];
-      for (let i = 0; i < Math.max(1, f); i++) for (let j = 0; j < Math.max(1, f); j++) jobs.push(loadTile(src, z, Math.floor(at.x * f) + i, Math.floor(at.y * f) + j).then((img) => ({ img, i, j })));
-      Promise.all(jobs).then((parts) => inTurn(() => at.z === this._tileZoom, () => {
-        if (!tile.parentNode || !parts.some((p) => p.img)) { done(null, tile); return; } // квадрат уже уехал с экрана или снимка нет
-        const up = Math.max(1, size / f / parts.find((p) => p.img).img.naturalWidth), blurry = up > 1.05;
-        const full = size + q; // на пиксель шире соседа: иначе при дробном масштабе между квадратами видны щели
-        const pic = Object.assign(document.createElement('canvas'), { width: full, height: full }), p = pic.getContext('2d', { willReadFrequently: blurry });
-        p.imageSmoothingQuality = 'high';
-        p.filter = 'saturate(.45) brightness(1.55)'; // снимки тёмные и пёстрые, а схема светлая и спокойная
-        for (const { img, i, j } of parts) {
-          if (!img) continue;
-          if (f >= 1) { p.drawImage(img, i * size / f, j * size / f, size / f, size / f); } else {
-            const part = img.naturalWidth * f; // нужен только кусок снимка
-            p.drawImage(img, (at.x * f % 1) * img.naturalWidth, (at.y * f % 1) * img.naturalWidth, part, part, 0, 0, size, size);
-          }
-        }
-        p.filter = 'none';
-        p.drawImage(pic, size - 1, 0, 1, size, size, 0, q, size); p.drawImage(pic, 0, size - 1, full, 1, 0, size, full, q);
-        if (blurry) sharpen(pic, up);
-        tile.width = tile.height = full; tile.style.width = tile.style.height = n + 1 + 'px';
-        const g = tile.getContext('2d');
-        if (mask) {
-          const k = box.s * q;
-          g.setTransform(k, 0, 0, k, (box.x - at.x * n) * q - schema.vb[0] * k, (box.y - at.y * n) * q - schema.vb[1] * k);
-          for (const path of mask.paths) g.fill(path);
-          g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-in';
-        }
-        g.drawImage(pic, 0, 0);
-        done(null, tile);
-      }));
+      const key = [src, !!mask, at.z, at.x, at.y].join('|'), old = roomDone.get(key);
+      if (old && !old.isConnected) { old.className = ''; old.style.opacity = ''; setTimeout(() => done(null, old), 0); return old; }
+      const tile = document.createElement('canvas');
+      if (mask && !mask.any((at.x * n - box.x) / box.s + schema.vb[0], (at.y * n - box.y) / box.s + schema.vb[1], n / box.s)) { tile.width = tile.height = 1; setTimeout(() => done(null, tile), 0); return tile; } // зданий здесь нет — снимок не качаем
+      const z = Math.min(native, at.z + q - 1), f = 2 ** (z - at.z), jobs = [], k = box ? box.s * q : 1;
+      for (let i = 0; i < Math.max(1, f); i++) for (let j = 0; j < Math.max(1, f); j++) jobs.push(loadTile(src, z, Math.floor(at.x * f) + i, Math.floor(at.y * f) + j).then((blob) => ({ blob, i, j })));
+      Promise.all(jobs).then((parts) => {
+        parts = parts.filter((p) => p.blob);
+        if (!parts.length) { done(null, tile); return; }
+        roomQueue.push({
+          now: () => at.z === this._tileZoom, alive: () => !!tile.parentNode,
+          data: { parts, size, q, f, at: { x: at.x, y: at.y }, paths: mask && mask.d, m: mask && [k, 0, 0, k, (box.x - at.x * n) * q - schema.vb[0] * k, (box.y - at.y * n) * q - schema.vb[1] * k] },
+          done: (bmp) => {
+            if (bmp) {
+              tile.width = tile.height = bmp.width; tile.style.width = tile.style.height = n + 1 + 'px';
+              tile.getContext('bitmaprenderer').transferFromImageBitmap(bmp);
+              roomKeep(key, tile);
+            }
+            done(null, tile);
+          },
+        });
+        roomNext();
+      });
       return tile;
     },
   });
   const roomTiles = (src, mask = null) => new RoomTiles({
-    src, mask, native: cfg.maxZoom, keepBuffer: 1, pane: 'rooms', tileSize: cfg.tileSize || 256, bounds: getBounds(cfg.bounds), maxZoom: Math.max(7, cfg.maxZoom),
+    src, mask, native: cfg.maxZoom, keepBuffer: 1, pane: 'rooms', updateWhenZooming: !LITE, tileSize: cfg.tileSize || 256, bounds: getBounds(cfg.bounds), maxZoom: Math.max(7, cfg.maxZoom),
   }).addTo(map);
   function roomsBuild(id) {
     const groups = ROOM_GROUPS[B.maps[id].nn], mask = groups && cfg.tilePath && schema.mask(groups);
@@ -711,6 +787,7 @@ const MapView = (() => {
     cfg = m && m.cfg;
     const host = $('#leaflet');
     if (schema) schema.free();
+    roomDone.clear();
     if (map) { map.remove(); map = null; }
     groups = {}; markersMeta = []; dots = []; labels = []; lootPerFloor = {}; rooms = null; playerMarker = null; schema = null; baseTiles = null; floorTiles = null;
     counts = {}; sidx = []; ruler = null; finder = null;
@@ -728,13 +805,13 @@ const MapView = (() => {
     // Порядок снизу вверх: схема → зоны → мелкие значки → крупные метки. Раньше схема ложилась поверх значков лута.
     for (const [name, z] of [['schemaBase', 150], ['schema', 160], ['rooms', 170], ['dots', 420], ['routeLine', 430]]) map.createPane(name).style.zIndex = z;
     map.getPane('schemaBase').style.pointerEvents = 'none'; map.getPane('rooms').style.pointerEvents = 'none'; map.getPane('routeLine').style.pointerEvents = 'none';
-    canvas = L.canvas({ padding: 0.4, pane: 'dots', tolerance: L.Browser.mobile ? 8 : 2 });
+    canvas = L.canvas({ padding: LITE ? 0.25 : 0.4, pane: 'dots', tolerance: L.Browser.mobile ? 8 : 2 });
     const bounds = getBounds(cfg.bounds);
     const useSat = S.settings.mapStyle === 'sat' && cfg.tilePath;
     if (useSat || !cfg.svgPath) {
       baseTiles = L.tileLayer(cfg.tilePath, { tileSize: cfg.tileSize || 256, bounds, maxZoom, maxNativeZoom: cfg.maxZoom }).addTo(map);
     } else {
-      fetch('/api/svg?url=' + encodeURIComponent(cfg.svgPath)).then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); }).then((txt) => {
+      request('/api/svg?url=' + encodeURIComponent(cfg.svgPath)).then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); }).then((txt) => {
         if (mapId !== id || !map || map.getContainer() !== host) return;
         const area = cfg.svgBounds ? getBounds(cfg.svgBounds) : bounds;
         schema = new Schema(txt, cfg.svgLayer, area);
@@ -745,6 +822,7 @@ const MapView = (() => {
     map.fitBounds(bounds);
     const seen = ui.map.views[id]; // вернуться туда, где карту смотрели в прошлый раз
     if (seen) map.setView(seen.c, seen.z, { animate: false });
+    markersAsOne();
 
     for (const [k] of allLayers()) {
       groups[k] = L.layerGroup();
@@ -1364,7 +1442,7 @@ function viewMap() {
     </div>
     <div class="floors" id="floors"></div>
     <div class="zoombox"><button data-act="zoomIn" title="Приблизить">${ic('plus')}</button><button data-act="zoomOut" title="Отдалить">${ic('minus')}</button></div>
-    <div class="map-empty" id="mapEmpty">${ic('camera')}<div><b>Где я?</b> В рейде нажмите <kbd>PrtScn</kbd> — через секунду здесь появится ваша точка и направление взгляда${S.remote ? '' : ', а на телефоне — то же самое'}.</div></div>
+    <div class="map-empty ${NET && NET.down ? 'hidden' : ''}" id="mapEmpty">${ic('camera')}<div><b>Где я?</b> В рейде нажмите <kbd>PrtScn</kbd> — через секунду здесь появится ваша точка и направление взгляда${S.remote ? '' : ', а на телефоне — то же самое'}.</div></div>
     <div class="route-bar hidden" id="routeBar"></div>
     <div class="mapside" id="mapside">
       <div class="ms-grip" data-act="toggleSide" title="Свернуть"><span></span></div>
@@ -2561,7 +2639,8 @@ document.addEventListener('click', (e) => {
     wizDone: () => wizClose(false),
     wizGuide: () => wizClose(true),
     wizOpen: () => { wiz.open = true; wiz.step = 0; renderWizard(); },
-    appFindPc: () => { location.href = 'http://localhost/'; },
+    appFindPc: () => { keepNow(); location.href = 'http://localhost/?wait=1'; },
+    linkHide: () => Link.hide(),
     appChangePc: () => { location.href = 'http://localhost/?change=1'; },
     toggleSide: () => setSide(!ui.map.side),
     pick: async () => {
@@ -2650,21 +2729,24 @@ async function loadBundle() {
 // а молча умирает. Поэтому следим за пульсом сервера, переподключаемся сами и каждый раз сверяем всё состояние.
 const Link = (() => {
   const SILENCE = 20000; // пульс идёт раз в 8 секунд
+  let offlineStart = false, hidden = false, lastFind = 0, finds = 0; // только приложение на телефоне
   let es = null, heard = 0, tick = Date.now(), state = 'ok', downAt = 0, tries = 0, timer = 0, openedAt = 0;
 
   function set(next) {
     if (next === 'ok') { downAt = 0; tries = 0; } else if (!downAt) downAt = Date.now();
+    if (NET) NET.down = next !== 'ok';
     if (state !== next) { state = next; if (S && B && !QUICK) renderTop(); }
     bar();
   }
   function bar() {
     const el = $('#linkBar');
     if (!el || QUICK) return;
-    const show = state === 'key' || (state === 'wait' && Date.now() - downAt > 4000);
+    const show = state === 'key' || (state === 'wait' && (offlineStart || Date.now() - downAt > 4000) && !hidden);
     el.classList.toggle('hidden', !show);
     if (!show) return;
     const html = state === 'key'
       ? `${ic('wifi-off', 'sm')}<span class="grow">Ключ доступа сменили на компьютере. Отсканируйте QR-код заново.</span>${IN_APP ? '<button class="small" data-act="appChangePc">Сканировать</button>' : ''}`
+      : NET ? `${ic('wifi-off', 'sm')}<span class="grow">Без компьютера. Данные ${agoText(NET.savedAt)}</span><button class="small" data-act="appFindPc">Подключить</button><button class="small icon-btn" data-act="linkHide" title="Скрыть">${ic('x', 'sm')}</button>`
       : `<span class="spin"></span><span class="grow">${S.remote ? 'Нет связи с компьютером — подключаюсь снова…' : 'Программа не отвечает — подключаюсь снова…'}</span>${IN_APP ? '<button class="small" data-act="appFindPc">Найти ПК</button>' : ''}`;
     if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; }
   }
@@ -2672,11 +2754,11 @@ const Link = (() => {
   function open() {
     close();
     heard = openedAt = Date.now();
-    es = new EventSource('/api/events');
+    es = new EventSource(NET ? NET.url('/api/events') : '/api/events');
     es.addEventListener('hello', () => { heard = Date.now(); resync(); });
     es.addEventListener('ping', () => { heard = Date.now(); });
     for (const [name, fn] of Object.entries(EVENTS)) {
-      es.addEventListener(name, (e) => { heard = Date.now(); fn(JSON.parse(e.data)); });
+      es.addEventListener(name, (e) => { heard = Date.now(); fn(JSON.parse(e.data)); keepSoon(); });
     }
     es.onerror = () => { set(state === 'key' ? 'key' : 'wait'); retry(); };
   }
@@ -2688,15 +2770,18 @@ const Link = (() => {
       const st = await api('/api/state', null, 5000).then(() => 200, (e) => e.status || 0);
       if (st === 403) set('key');
       if (st === 200) open(); else retry();
-    }, Math.min(8000, 700 * 1.6 ** tries++));
+    }, Math.min(NET && downAt && Date.now() - downAt > 180e3 ? 25000 : 8000, 700 * 1.6 ** tries++)); // компьютер выключен надолго — бережём батарею
   }
   // Всё, что случилось, пока связи не было: позиции, карта рейда, квесты, настройки, новые цены.
   async function resync() {
     let st;
-    try { st = await api('/api/state', null, 8000); } catch (e) { set(e.status === 403 ? 'key' : 'wait'); retry(); return; }
+    try {
+      st = await api('/api/state', null, 8000);
+      if (NET && await NET.flush(st)) st = await api('/api/state', null, 8000); // сначала отдаём то, что отметили без связи
+    } catch (e) { set(e.status === 403 ? 'key' : 'wait'); retry(); return; }
     const old = S;
     if (S.remote && old.version && st.version !== old.version) { location.reload(); return; } // программу обновили — берём новый интерфейс
-    S = st; set('ok');
+    S = st; set('ok'); hidden = offlineStart = false; finds = 0; keepSoon(); fillLater();
     if (QUICK) return;
     applyTheme();
     const same = (k) => JSON.stringify(old[k]) === JSON.stringify(S[k]);
@@ -2717,8 +2802,16 @@ const Link = (() => {
     tries = 0; if (downAt) downAt = Date.now(); // время сна — не время обрыва
     open();
   }
+  // Схемы карт и данные сборщика заранее ложатся в память телефона, чтобы без компьютера открывалось всё
+  let filled = false;
+  function fillLater() {
+    if (!NET || filled) return;
+    filled = true;
+    setTimeout(() => NET.prefetch(['/api/builder?mode=' + (S.settings.gameMode || 'regular'), ...new Set(Object.values(B.maps).filter((m) => m.cfg && m.cfg.svgPath).map((m) => '/api/svg?url=' + encodeURIComponent(m.cfg.svgPath)))]), 6000);
+  }
   function start() {
-    open();
+    if (NET && NET.down) { offlineStart = true; set('wait'); retry(); } else open();
+    if (NET) document.addEventListener('visibilitychange', () => { if (document.hidden) keepNow(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
     document.addEventListener('resume', wake); // событие приложения для Android
     window.addEventListener('pageshow', (e) => { if (e.persisted) wake(); });
@@ -2731,10 +2824,13 @@ const Link = (() => {
       if (es && now - heard > SILENCE) { set('wait'); tries = 0; retry(); }
       bar();
       // долго нет связи — вдруг у компьютера новый адрес: страница подключения умеет его найти и вернётся сюда сама
-      if (IN_APP && state === 'wait' && now - downAt > 45000) location.href = 'http://localhost/';
+      if (NET) {
+        // ищем всё реже: перебор адресов сети тоже тратит батарею
+        if (state === 'wait' && now - Math.max(downAt, lastFind) > 30000 * 2 ** Math.min(finds, 5)) { lastFind = now; finds++; NET.find().then((ok) => { if (ok) wake(); }); }
+      } else if (IN_APP && state === 'wait' && now - downAt > 45000) location.href = 'http://localhost/';
     }, 2000);
   }
-  return { start, state: () => state };
+  return { start, state: () => state, hide: () => { hidden = true; bar(); } };
 })();
 
 const EVENTS = {
@@ -2793,7 +2889,10 @@ const EVENTS = {
 };
 
 (async function init() {
-  for (;;) {
+  // без компьютера: прошлый рейд и отряд уже неактуальны, остальное показываем как было
+  const last = NET && NET.down && await NET.lastState();
+  if (last) S = { ...last, raid: { ...last.raid, phase: 'menu', positions: [] }, squad: { ...last.squad, active: false } };
+  while (!S) {
     try { S = await api('/api/state', null, 8000); break; } catch { await new Promise((r) => setTimeout(r, 1500)); }
   }
   applyTheme();

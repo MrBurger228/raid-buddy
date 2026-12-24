@@ -11,6 +11,8 @@ const MIME = {
   '.webp': 'image/webp', '.map': 'application/json', '.woff2': 'font/woff2',
 };
 
+const { buildShell } = require('./shell');
+
 const RENDERER_DIR = path.join(__dirname, 'renderer');
 const LEAFLET_DIR = path.join(path.dirname(require.resolve('leaflet/package.json')), 'dist');
 
@@ -39,7 +41,12 @@ function parseCookies(req) {
   return out;
 }
 
+// Приложение на телефоне открывает интерфейс у себя (адрес http://localhost внутри приложения) и обращается к компьютеру отсюда.
+// Разрешаем этот адрес только серверу для телефона, и ключ по-прежнему обязателен.
+const PHONE_APP = 'http://localhost';
+
 function createHandler(ctx, { requireToken }) {
+  let shell = null;
   const clients = new Set();
   ctx.onBroadcast((event, data) => {
     const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -83,14 +90,22 @@ function createHandler(ctx, { requireToken }) {
       // c — случайная строка от телефона: ответ доказывает, что это тот самый компьютер, а ключ по сети не передаётся.
       const c = url.searchParams.get('c');
       const proof = c && /^[\w-]{8,64}$/.test(c) ? crypto.createHmac('sha256', ctx.settings().phoneToken).update(c).digest('hex') : undefined;
-      return send(req, res, 200, { app: 'raid-buddy', version: ctx.version, tokenOk: !requireToken || t === ctx.settings().phoneToken, proof },
+      return send(req, res, 200, { app: 'raid-buddy', version: ctx.version, tokenOk: !requireToken || t === ctx.settings().phoneToken, proof, shell: true },
         undefined, { 'Access-Control-Allow-Origin': '*' });
     }
     // Защита от чужих сайтов в браузере: они не должны управлять Raid Buddy через localhost.
     const host = String(req.headers.host || '');
     if (!requireToken && !/^(127\.0\.0\.1|localhost):\d+$/.test(host)) return send(req, res, 403, { error: 'forbidden host' });
     const origin = req.headers.origin;
-    if (origin && origin !== 'http://' + host) return send(req, res, 403, { error: 'forbidden origin' });
+    const fromApp = requireToken && origin === PHONE_APP;
+    if (fromApp) {
+      res.setHeader('Access-Control-Allow-Origin', PHONE_APP); res.setHeader('Vary', 'Origin');
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Private-Network': 'true', 'Access-Control-Max-Age': '600' });
+        return res.end();
+      }
+    }
+    if (origin && !fromApp && origin !== 'http://' + host) return send(req, res, 403, { error: 'forbidden origin' });
     if (req.method === 'POST' && !/^application\/json/.test(req.headers['content-type'] || '')) return send(req, res, 415, { error: 'json only' });
     if (requireToken) {
       const token = ctx.settings().phoneToken;
@@ -107,6 +122,10 @@ function createHandler(ctx, { requireToken }) {
       if (p.startsWith('/static/')) return serveFile(req, res, safeJoin(RENDERER_DIR, p.slice(8)));
       if (p.startsWith('/vendor/leaflet/')) return serveFile(req, res, safeJoin(LEAFLET_DIR, p.slice(16)));
 
+      if (p === '/api/shell') {
+        shell = shell || buildShell(RENDERER_DIR, LEAFLET_DIR);
+        return send(req, res, 200, url.searchParams.get('rev') === shell.rev ? { rev: shell.rev, same: true } : { version: ctx.version, ...shell });
+      }
       if (p === '/api/bundle') {
         const mode = url.searchParams.get('mode');
         if (ctx.bundleGz && /gzip/.test(req.headers['accept-encoding'] || '')) {

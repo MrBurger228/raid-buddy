@@ -4,6 +4,9 @@ const path = require('path');
 const www = path.join(__dirname, '..', 'www');
 fs.copyFileSync(require.resolve('jsqr/dist/jsQR.js'), path.join(www, 'jsQR.js'));
 fs.copyFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'icon.png'), path.join(www, 'icon.png'));
+// интерфейс программы просит иконку по этому адресу
+fs.mkdirSync(path.join(www, 'static'), { recursive: true });
+fs.copyFileSync(path.join(www, 'icon.png'), path.join(www, 'static', 'icon.png'));
 fs.copyFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'icons.js'), path.join(www, 'icons.js'));
 fs.writeFileSync(path.join(www, 'version.js'), `window.APP_VERSION = ${JSON.stringify(require('../../package.json').version)};\n`);
 console.log('www готов');
