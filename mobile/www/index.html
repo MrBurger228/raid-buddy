@@ -65,6 +65,7 @@
     <h2>Последний компьютер</h2>
     <p id="savedAddr"></p>
     <button class="primary" id="btnRetry"><span data-ic="refresh-cw"></span>Подключиться снова</button>
+    <button class="hidden" id="btnOffline"><span data-ic="wifi-off"></span>Открыть без компьютера</button>
   </div>
 
   <p class="muted" style="text-align:center;margin-top:auto">Экран не будет гаснуть, пока приложение открыто. Версия <span id="ver"></span></p>
@@ -78,12 +79,13 @@
 <script src="icons.js"></script>
 <script src="jsQR.js"></script>
 <script src="version.js"></script>
+<script src="pc.js"></script>
+<script src="net.js"></script>
 <script>
 'use strict';
 const $ = (s) => document.querySelector(s);
 document.querySelectorAll('[data-ic]').forEach((el) => { el.outerHTML = ic(el.dataset.ic); });
 $('#ver').textContent = window.APP_VERSION || '';
-const KEY = 'rb_pc';
 
 // Ссылка из QR: http://IP:порт/?t=ключ. Разбираем и проверяем, что это Raid Buddy.
 function parse(text) {
@@ -101,48 +103,10 @@ function status(text, kind) {
   el.className = 'status' + (kind === 'bad' ? ' bad' : '');
   el.innerHTML = (kind === 'wait' ? '<span class="spin"></span>' : ic(kind === 'bad' ? 'circle-alert' : 'circle-check')) + '<span>' + text + '</span>';
 }
-async function getPing(origin, query, ms) {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), ms);
-  try {
-    const r = await fetch(origin + '/api/ping?' + query, { signal: ctl.signal, cache: 'no-store' });
-    return await r.json();
-  } catch { return null; } finally { clearTimeout(timer); }
-}
-async function ping(pc) {
-  const j = await getPing(pc.origin, 't=' + encodeURIComponent(pc.token), 4000);
-  if (!j) return 'down';
-  if (j.app !== 'raid-buddy') return 'notrb';
-  return j.tokenOk ? 'ok' : 'token';
-}
-
-// Роутер мог выдать компьютеру другой адрес. Ищем его среди соседних адресов той же сети.
-// Ключ при этом не рассылаем: каждому отправляем случайную строку, и только наш компьютер вернёт к ней верную подпись.
-async function findMoved(pc) {
-  const u = new URL(pc.origin);
-  const m = /^(\d+\.\d+\.\d+)\.(\d+)$/.exec(u.hostname);
-  if (!m || !pc.token || !window.crypto || !crypto.subtle) return null;
-  const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey('raw', enc.encode(pc.token), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const want = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(nonce)))].map((b) => b.toString(16).padStart(2, '0')).join('');
-  const near = Number(m[2]);
-  const hosts = Array.from({ length: 254 }, (_, i) => i + 1).filter((n) => n !== near).sort((a, b) => Math.abs(a - near) - Math.abs(b - near));
-  let found = null;
-  const worker = async () => {
-    while (!found && hosts.length) {
-      const origin = `http://${m[1]}.${hosts.shift()}:${u.port || 80}`;
-      const j = await getPing(origin, 'c=' + nonce, 1500);
-      if (j && j.app === 'raid-buddy' && j.proof === want) found = { origin, token: pc.token };
-    }
-  };
-  await Promise.all(Array.from({ length: 24 }, worker));
-  return found;
-}
-
-const open_ = (pc) => {
-  localStorage.setItem(KEY, JSON.stringify(pc));
-  location.href = pc.origin + '/?t=' + encodeURIComponent(pc.token) + '#map';
+// Интерфейс открывается в самом приложении и сохраняет данные на телефон. Со старой версией на компьютере — как раньше, с его адреса.
+const open_ = (pc, shell) => {
+  PC.save(pc);
+  location.href = shell ? 'app.html#map' : pc.origin + '/?t=' + encodeURIComponent(pc.token) + '#map';
 };
 const ERR = {
   down: 'Компьютер не отвечает. Проверьте, что Raid Buddy запущен, доступ с телефона включён и оба устройства в одной Wi-Fi сети. Windows может блокировать доступ: разрешите Raid Buddy в брандмауэре для частных сетей.',
@@ -153,9 +117,9 @@ async function connect(pc) {
   stopAuto();
   if (!pc) { status('Не похоже на адрес Raid Buddy. Отсканируйте QR-код ещё раз.', 'bad'); return; }
   status('Подключаюсь к ' + pc.origin.replace('http://', '') + '…', 'wait');
-  const r = await ping(pc);
-  if (r === 'ok') { open_(pc); return; }
-  status(ERR[r], 'bad');
+  const r = await PC.ping(pc);
+  if (r.state === 'ok') { open_(pc, r.shell); return; }
+  status(ERR[r.state], 'bad');
   showSaved();
 }
 
@@ -168,15 +132,15 @@ async function autoConnect(pc) {
   const run = autoRun;
   for (let n = 0; run === autoRun; n++) {
     status('Подключаюсь к ' + pc.origin.replace('http://', '') + '…', 'wait');
-    const r = await ping(pc);
+    const r = await PC.ping(pc);
     if (run !== autoRun) return;
-    if (r === 'ok') { open_(pc); return; }
-    if (r === 'token') { status(ERR.token, 'bad'); return; }
+    if (r.state === 'ok') { open_(pc, r.shell); return; }
+    if (r.state === 'token') { status(ERR.token, 'bad'); return; }
     if (n % 6 === 1) {
       status('Компьютер не отвечает. Проверяю, не сменился ли его адрес в сети…', 'wait');
-      const moved = await findMoved(pc);
+      const moved = await PC.findMoved(pc);
       if (run !== autoRun) return;
-      if (moved) { open_(moved); return; }
+      if (moved) { const m = await PC.ping(moved); open_(moved, m.shell); return; }
     }
     status('Жду компьютер: ' + ERR.down.replace('Компьютер не отвечает. ', ''), 'wait');
     await new Promise((res) => { wake = res; setTimeout(res, Math.min(10000, 1500 + n * 1500)); });
@@ -185,8 +149,7 @@ async function autoConnect(pc) {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && wake) wake(); });
 window.addEventListener('online', () => { if (wake) wake(); });
 function showSaved() {
-  let pc = null;
-  try { pc = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { /* пусто */ }
+  const pc = PC.load();
   $('#saved').classList.toggle('hidden', !pc);
   if (pc) $('#savedAddr').textContent = pc.origin.replace('http://', '');
   return pc;
@@ -237,6 +200,7 @@ $('#btnStop').onclick = stopScan;
 $('#btnManual').onclick = () => { stopAuto(); $('#status').classList.add('hidden'); $('#manual').classList.toggle('hidden'); $('#addr').focus(); };
 $('#btnGo').onclick = () => connect(parse($('#addr').value));
 $('#addr').onkeydown = (e) => { if (e.key === 'Enter') $('#btnGo').click(); };
+$('#btnOffline').onclick = () => { stopAuto(); location.href = 'app.html#map'; };
 $('#btnRetry').onclick = () => { const pc = showSaved(); if (pc) autoConnect(pc); };
 
 // ---- новая версия приложения ----
@@ -257,7 +221,12 @@ fetch('https://api.github.com/repos/MrBurger228/raid-buddy/releases/latest').the
 // ---- старт ----
 const params = new URLSearchParams(location.search);
 const saved = showSaved();
-if (saved && !params.has('change')) autoConnect(saved);
+// Есть копия с прошлого подключения — открываемся сразу, с компьютером или без него. Он подключится сам, когда появится.
+RB_NET.ready().catch(() => false).then((copy) => {
+  $('#btnOffline').classList.toggle('hidden', !copy);
+  if (!saved || params.has('change')) return;
+  if (copy && !params.has('wait')) location.replace('app.html#map'); else autoConnect(saved);
+});
 </script>
 </body>
 </html>

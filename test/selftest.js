@@ -123,6 +123,7 @@ console.log('Все проверки пройдены');
   console.log('Проверка кэша и потока данных пройдена');
 })().catch((e) => { console.error(e); process.exit(1); });
 
+require('./phone.test');
 require('./builder.test');
 require('./squad.test');
 require('./loot.test');

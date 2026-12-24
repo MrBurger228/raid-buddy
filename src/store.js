@@ -49,18 +49,7 @@ function emptyProgress() {
   };
 }
 
-// Отметки, которые можно менять с компьютера и с телефона.
-const SECTIONS = ['tasks', 'objectives', 'hideout', 'have', 'kappa', 'markers', 'deferred', 'fav', 'pool', 'builds', 'loot', 'lootDone'];
-function applyOps(p, ops, onTask) {
-  for (const op of ops || []) {
-    const { section, key, value } = op;
-    if (!SECTIONS.includes(section)) continue;
-    // в настройках поиска «выключено» — тоже значение, в остальных разделах оно означает «нет отметки»
-    const empty = value === null || value === undefined || (section !== 'loot' && (value === false || value === 0));
-    if (empty) delete p[section][key]; else p[section][key] = value;
-    if (section === 'tasks' && onTask) onTask(op);
-  }
-}
+const applyOps = require('./renderer/ops').apply;
 
 // В новом рейде лут снова на местах: отметки «уже был» сбрасываем. started — время начала загрузки карты.
 // Если программу перезапустили посреди рейда, время берётся из логов и отличается на секунды — это тот же рейд.

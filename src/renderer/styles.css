@@ -850,12 +850,18 @@ button.on[data-act=poolDel] { background: var(--accent-soft); border-color: colo
 .schema-img { object-fit: contain; }
 .leaflet-schema-pane, .leaflet-schemaBase-pane { will-change: transform; }
 .schema-img.under { opacity: 0; }
+.leaflet-schema-pane .schema-img, .leaflet-schemaBase-pane .schema-img { will-change: transform; transform-origin: 0 0; }
 
 /* Размытие фона под плавающими панелями — самое тяжёлое, что было на карте: его пересчитывают на каждый кадр движения */
 .maptools select, .maptools button, .floors button, .zoombox button, .mapside, .coords, .map-empty, .leaflet-popup-content-wrapper, .leaflet-popup-tip { backdrop-filter: none; }
 .maptools select, .maptools button:not(.on), .floors button:not(.on), .zoombox button { background: rgba(14,17,21,.93); }
 .mapside { background: #0e1115; }
-@media (pointer: coarse) { :root { --blur: none; } .modal-back { backdrop-filter: none; } }
+@media (pointer: coarse) {
+  :root { --blur: none; } .modal-back { backdrop-filter: none; }
+  .player .ring { animation-iteration-count: 3; } /* вечная анимация не даёт видеокарте отдыхать */
+  .map-label { text-shadow: 0 0 3px #000; opacity: 1; }
+  .mk, .stop { box-shadow: none; } .player svg { filter: none; }
+}
 
 @media (max-width: 760px) {
   .mapside { top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: 68%; height: auto; border-radius: 20px 20px 0 0; border-width: 1px 0 0; animation: sheetUp .22s var(--ease); transition: transform .18s; }

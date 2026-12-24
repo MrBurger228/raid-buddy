@@ -50,7 +50,8 @@ const ctx = {
     broadcast('squad', squad);
     return { ok: true, squad };
   },
-  state: () => ({ squad, settings, progress, raid, status: devStatus(), logs: ['тест'], remote: !!process.env.REMOTE }),
+  version: process.env.VERSION || 'dev',
+  state: ({ remote } = {}) => ({ squad, settings, progress, raid, status: devStatus(), logs: ['тест'], version: process.env.VERSION || 'dev', remote: remote || !!process.env.REMOTE }),
   patchProgress: (b) => { applyOps(progress, b.ops); broadcast('progress', { progress }); return { ok: true, progress }; },
   tile: createTiles(path.join(require('os').tmpdir(), 'rb-devcache', 'tiles')),
   patchSettings: async (b) => { Object.assign(settings, b); return { ok: true, settings }; },
@@ -67,6 +68,8 @@ const ctx = {
 };
 
 const port = Number(process.argv[2]) || 7799;
+// PHONE=порт — ещё и сервер для телефона с ключом «test», как в настоящей программе (HOST — его адрес)
+if (process.env.PHONE) listen(createHandler(ctx, { requireToken: true }), process.env.HOST || '127.0.0.1', Number(process.env.PHONE)).then(() => console.log('сервер для телефона на', process.env.PHONE));
 listen(createHandler(ctx, { requireToken: false }), '127.0.0.1', port).then(() => {
   console.log('dev server on', port);
   // имитируем скриншот в рейде: игрок у общежитий, смотрит на север, на 3 этаже

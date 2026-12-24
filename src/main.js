@@ -315,8 +315,10 @@ const ctx = {
     };
   },
   patchProgress: (body) => {
-    const p = store.current();
-    const bundle = data.bundles[store.mode()];
+    // телефон без связи копит отметки и присылает их позже: режим игры за это время мог смениться
+    const mode = ['regular', 'pve'].includes(body.mode) ? body.mode : store.mode();
+    const p = store.progress[mode];
+    const bundle = data.bundles[mode];
     applyOps(p, body.ops, ({ key, value, cascade }) => {
       if ((value === 'active' || value === 'done') && cascade !== false) markPrereqsDone(p, bundle, key);
     });
