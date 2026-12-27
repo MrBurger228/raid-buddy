@@ -898,3 +898,68 @@ button.on[data-act=poolDel] { background: var(--accent-soft); border-color: colo
   .mapwrap .map-empty, .mapwrap.has-route .map-empty { top: 70px; bottom: auto; left: 10px; width: calc(100% - 20px); transform: none; font-size: 12.5px; }
   .qmark { grid-template-columns: 1fr; }
 }
+
+/* ---------- места с фото ---------- */
+.pl-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 8px; }
+.pl-b { border-bottom: 1px solid var(--line); }
+.pl-b > summary { display: flex; align-items: center; gap: 9px; padding: 9px 4px; cursor: pointer; list-style: none; font-weight: 600; font-size: 13.5px; }
+.pl-b > summary::-webkit-details-marker { display: none; }
+.pl-b > summary .i { color: var(--muted); }
+.pl-b .cnt, .pl-kinds .cnt { font-size: 11px; color: var(--muted); font-weight: 600; }
+.pl-row .grow { white-space: normal; } .pl-row b { display: block; font-weight: 600; font-size: 13px; line-height: 1.3; } .pl-row small { color: var(--muted); font-size: 12px; }
+.pl-row > .i { color: var(--dim); }
+.pl-ico { width: 30px; height: 30px; display: grid; place-items: center; color: #ff8c3a; flex: none; }
+.pl-back { width: 38px; height: 38px; flex: none; }
+.pl-title { display: flex; align-items: center; gap: 10px; } .pl-title b { font-size: 14.5px; line-height: 1.3; display: block; } .pl-title small { color: var(--muted); }
+.pg { position: relative; margin: 12px 0 10px; border-radius: 14px; overflow: hidden; background: #0a0c0f; border: 1px solid var(--line2); }
+.pg-track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+.pg-track::-webkit-scrollbar { display: none; }
+.pg-s { position: relative; flex: 0 0 100%; aspect-ratio: 16 / 9; scroll-snap-align: center; scroll-snap-stop: always; cursor: zoom-in; display: grid; place-items: center; }
+.pg-s img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity .2s; }
+.pg-s.ok img { opacity: 1; }
+.pg-s::before { content: ''; width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--line2); border-top-color: var(--accent); animation: spin 1s linear infinite; }
+.pg-s.ok::before, .pg-s.fail::before, .pg-s:has(.pg-none)::before { display: none; }
+.pg-fail, .pg-none { display: none; flex-direction: column; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; text-align: center; padding: 0 40px; }
+.fail .pg-fail, .pg-none { display: flex; } .pg-s:has(.pg-none) { cursor: default; }
+.pg-a { position: absolute; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; padding: 0; border-radius: 50%; background: rgba(8, 10, 12, .72); border-color: rgba(255,255,255,.18); color: #fff; z-index: 2; }
+.pg-a:active { transform: translateY(-50%) scale(.94); } .pg-a:hover { background: rgba(8, 10, 12, .92); }
+.pg-a.l { left: 8px; } .pg-a.r { right: 8px; } .pg-a.l .i { transform: scaleX(-1); }
+.pg-n { font: 650 12px/1 var(--font); color: #fff; background: rgba(8, 10, 12, .78); padding: 6px 10px; border-radius: 10px; font-variant-numeric: tabular-nums; }
+.pg > .pg-n { position: absolute; right: 8px; bottom: 8px; pointer-events: none; }
+.pg-z { position: absolute; left: 8px; bottom: 8px; padding: 5px 7px; border-radius: 9px; background: rgba(8, 10, 12, .72); color: #fff; pointer-events: none; line-height: 1; }
+.pl-cap { font-size: 14px; line-height: 1.4; font-weight: 550; }
+.pl-where { margin-top: 5px; font-size: 13px; color: var(--muted); }
+.pl-chips { margin-top: 8px; gap: 6px; }
+.pl-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 8px; font-size: 12px; font-weight: 600; background: rgba(255,255,255,.05); color: var(--text); }
+.pl-chip.good { color: var(--good); background: rgba(127,220,138,.1); } .pl-chip.warn { color: var(--warn); background: rgba(242,180,90,.1); } .pl-chip.muted { color: var(--muted); }
+.pl-by { margin-top: 9px; font-size: 11.5px; color: var(--dim); } .pl-by a, .pl-src a { color: var(--muted); }
+.pl-text { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.45; }
+.pl-x { display: flex; gap: 8px; margin-top: 12px; padding: 9px 11px; border-radius: 11px; background: rgba(242,180,90,.09); border: 1px solid rgba(242,180,90,.3); font-size: 12.5px; } .pl-x .i { color: var(--warn); margin-top: 2px; }
+.pl-src { margin-top: 12px; font-size: 11.5px; color: var(--dim); line-height: 1.5; }
+.pl-pin { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: #14181d; color: #ffe08a; border: 2px solid #ffe08a; font: 700 12px/1 var(--font); }
+.pl-pin .i { width: 13px; height: 13px; }
+.pl-pin.on { background: #ffe08a; color: #15120a; border-color: #fff; transform: scale(1.3); box-shadow: 0 0 0 4px rgba(255, 224, 138, .3); }
+.pl-pin.other:not(.on) { opacity: .5; }
+
+/* фото на весь экран */
+.pv { position: fixed; inset: 0; z-index: 5000; background: rgba(4, 5, 7, .96); user-select: none; -webkit-user-select: none; }
+.pv-stage { position: absolute; inset: 0; display: grid; place-items: center; touch-action: none; overflow: hidden; cursor: grab; }
+.pv-stage img { max-width: 100vw; max-height: 100vh; opacity: 0; will-change: transform; } .pv-stage.ok img { opacity: 1; }
+.pv-stage .pg-fail { position: absolute; }
+.pv-top { position: absolute; left: 0; right: 0; top: 0; padding: calc(12px + env(safe-area-inset-top)) 14px 26px; display: flex; align-items: center; gap: 12px; background: linear-gradient(#000c, transparent); pointer-events: none; } .pv-top > * { pointer-events: auto; }
+.pv-top b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pv-top .icon-btn { width: 44px; height: 44px; }
+.pv-cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 34px 18px calc(16px + env(safe-area-inset-bottom)); text-align: center; background: linear-gradient(transparent, #000d); font-size: 15px; pointer-events: none; } .pv-cap a { pointer-events: auto; } .pv-cap small { color: var(--muted); font-size: 11.5px; }
+.pv .pg-a { width: 48px; height: 48px; } .pv .pg-a.l { left: 16px; } .pv .pg-a.r { right: 16px; }
+
+/* экран «Источники» */
+.src-t { width: 100%; border-collapse: collapse; font-size: 13px; } .src-t th { text-align: right; font-weight: 550; color: var(--muted); font-size: 12px; } .src-t td { padding: 6px 0; border-top: 1px solid var(--line); } .src-t td + td { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.src-d { margin-top: 10px; } .src-d > summary { cursor: pointer; font-weight: 600; font-size: 13px; } .src-d > div { margin-top: 6px; } .src-ph { max-height: 420px; overflow-y: auto; } .src-ph > div { padding: 3px 0; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .mapside:has(#pgTrack) { max-height: 82%; }
+  .pl-b > summary { min-height: 46px; } .pl-chips .pl-chip { padding: 5px 10px; }
+  .pg-a { width: 44px; height: 44px; }
+}
+/* четыре вкладки в панели карты: значок только у открытой, иначе подписи не помещаются */
+.ms-head .tabs { padding-right: 4px; } .ms-head .tabs button:not(.on) .i { display: none; }
+#plInfo .row > button { margin-top: 0 !important; } /* у «В маршрут» свой отступ для подсказок на карте */

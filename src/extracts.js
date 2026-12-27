@@ -80,7 +80,9 @@ function faction(maps, m, e) {
 function markExtracts(maps) {
   const list = Object.values(maps || {});
   for (const m of list) {
+    for (const t of m.transits || []) t.id = t.description; // имя из данных игры: к нему привязаны фото
     for (const e of m.extracts || []) {
+      e.id = e.name;
       e.faction = faction(list, m, e);
       if (e.faction !== 'scav') e.cond = condition(m.normalizedName, e);
     }

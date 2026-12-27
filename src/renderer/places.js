@@ -1,0 +1,458 @@
+/* Места с фото: где лежат ключи и документы, какие двери открывают ключи, как выглядит место квеста.
+   Данные — B.places (tools/update-places.js). Здесь список и карточка в панели карты, просмотр фото и экран «Источники». */
+'use strict';
+
+const Places = (() => {
+  // [вид, название, значок, показан сразу]
+  const KINDS = [['key', 'Где лежат ключи', 'key-round', true], ['door', 'Двери под ключ', 'lock', true], ['doc', 'Документы', 'file-text', true], ['quest', 'Квесты', 'scroll-text', false]];
+  const st = { q: '', kinds: Object.fromEntries(KINDS.map((k) => [k[0], k[3]])), group: null, entry: null, view: '', i: 0 };
+  const ALSO = { '6582dbf0b8d7830efc45016f': 'ключ от комнаты отдыха' }; // как ключ называют игроки — для поиска
+  const WIKI = { en: 'https://escapefromtarkov.fandom.com/wiki/', ru: 'https://escapefromtarkov.fandom.com/ru/wiki/' };
+  const wikiUrl = (lang, title) => WIKI[lang] + encodeURIComponent(title.replace(/ /g, '_'));
+  const baseName = (nn) => nn.replace(/^night-/, '').replace(/-21$/, '').replace(/-dark$/, '');
+  const dbOf = (mapId) => (B.places && B.maps[mapId] && B.places[baseName(B.maps[mapId].nn)]) || null;
+  const flat = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
+  const xyz = (p) => ({ x: p[0], y: p[1], z: p[2] });
+  const date = (s) => s.split('-').reverse().join('.');
+  const link = (url, text) => `<a href="${esc(url)}" data-act="url" data-url="${esc(url)}">${text}</a>`;
+
+  // ---------- что есть на карте ----------
+  let cache = null;
+  function data(mapId = ui.map.mapId) {
+    if (cache && cache.id === mapId && cache.b === B) return cache;
+    const db = dbOf(mapId);
+    if (!db) return null;
+    const entries = new Map(), pts = [];
+    const add = (e) => { entries.set(e.id, e); return e; };
+    const at = (kind, e, n, p, b) => pts.push({ kind, e: e.id, n, p: p || null, b });
+    for (const k of db.keys) {
+      const it = item(k.k), e = add({ id: 'k:' + k.k, item: k.k, name: it.n, rec: k, kinds: [], txt: [it.n, it.s, k.w, k.wr, ALSO[k.k], k.door && k.door.t, k.spawn && k.spawn.t].filter(Boolean).join(' ') }); // на вики ключ бывает назван иначе, чем в игре
+      if (k.spawn) { e.kinds.push('key'); k.spawn.pts.forEach((s, n) => at('key', e, n, s.p, s.b)); }
+      if (k.door) { e.kinds.push('door'); if (k.door.pts.length) k.door.pts.forEach((s, n) => at('door', e, n, s.p, k.door.b)); else at('door', e, 0, null, k.door.b); }
+      e.txt += [k.door && k.door.b, ...(k.spawn ? k.spawn.pts.map((s) => s.b) : [])].map((b) => ' ' + (db.buildings[b] || '')).join('');
+    }
+    for (const id of new Set(db.docs.map((d) => d.i))) {
+      const list = db.docs.filter((d) => d.i === id), it = item(id), e = add({ id: 'd:' + id, item: id, name: it.n, docs: list, kinds: ['doc'], txt: it.n + ' ' + it.s });
+      list.forEach((d, n) => at('doc', e, n, d.p));
+    }
+    const ids = mapGroup(mapId);
+    for (const [id, q] of Object.entries(db.quests)) {
+      const t = B.tasks[id];
+      if (!t) continue;
+      const where = [];
+      for (const o of t.objectives) {
+        for (const z of o.zones || []) if (ids.includes(z.map) && z.position) where.push({ o, p: z.position });
+        for (const l of o.possibleLocations || []) if (ids.includes(l.map)) for (const p of l.positions || []) where.push({ o, p, may: true });
+      }
+      const e = add({ id: 'q:' + id, task: id, name: t.name, quest: q, where, kinds: ['quest'], txt: t.name + ' ' + q.w });
+      where.forEach((w, n) => at('quest', e, n, [w.p.x, w.p.y, w.p.z]));
+    }
+    // Одно здание — одна метка. Точки без известного здания прибавляем к ближайшей метке в пределах 15 м
+    const groups = [], byB = {};
+    for (const x of pts) if (x.b !== undefined) (byB[x.b] = byB[x.b] || groups[groups.push({ name: db.buildings[x.b], pts: [] }) - 1]).pts.push(x);
+    for (const x of pts) if (x.b === undefined && x.p) {
+      let best = null, d = 15;
+      for (const g of groups) for (const y of g.pts) if (y.p && flat(x.p, y.p) < d) { d = flat(x.p, y.p); best = g; }
+      if (best) best.pts.push(x); else groups.push({ name: '', pts: [x] });
+    }
+    groups.forEach((g, i) => {
+      const own = g.pts.filter((x) => x.p);
+      g.i = i;
+      if (!own.length) return;
+      const sum = (a) => own.reduce((s, c) => s + flat(a.p, c.p), 0), mid = own.reduce((a, c) => (sum(c) < sum(a) ? c : a)).p;
+      g.p = { x: mid[0], z: mid[2] }; // без высоты: метка здания видна на всех этажах
+    });
+    return (cache = { id: mapId, b: B, db, entries, groups });
+  }
+  const shown = (g) => g.pts.filter((x) => st.kinds[x.kind] && match(cache.entries.get(x.e)));
+  const words = () => st.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const match = (e) => { const t = e.txt.toLowerCase(); return words().every((w) => t.includes(w)); };
+  const uniq = (l) => [...new Set(l.map((x) => x.e))];
+  // Метки для карты: здание, сколько в нём разных ключей, документов и квестов
+  function marks(mapId) {
+    const d = data(mapId);
+    if (!d) return [];
+    return d.groups.filter((g) => g.p).map((g) => ({ i: g.i, p: g.p, list: shown(g) })).filter((m) => m.list.length).map((m) => {
+      const names = uniq(m.list).map((id) => d.entries.get(id).name), kinds = new Set(m.list.map((x) => x.kind));
+      return { i: m.i, p: m.p, n: names.length, ic: kinds.size === 1 ? KINDS.find((k) => kinds.has(k[0]))[2] : 'camera', label: d.groups[m.i].name || names[0] };
+    });
+  }
+  // Для поиска по карте
+  function searchList(mapId) {
+    const d = data(mapId);
+    if (!d) return [];
+    return [...d.entries.values()].map((e) => ({ e, x: d.groups.flatMap((g) => g.pts).find((x) => x.e === e.id && x.p) })).filter((r) => r.x)
+      .map(({ e, x }) => ({ txt: e.txt + ' фото', label: e.name, p: xyz(x.p), open: () => open(e.id, x.kind) }));
+  }
+
+  // ---------- фото ----------
+  const ready = new Map(); // фото, прочитанные из памяти телефона: файл -> адрес blob
+  const info = (f) => { for (const m of Object.values(B.places)) if (m.photos[f]) return m.photos[f]; return null; };
+  const keyOf = (f) => 'photo:' + info(f).v + ':' + f;
+  const cdn = (p) => `https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/${p.u}/revision/latest/scale-to-width-down/1280?cb=${p.v}`;
+  const apiPath = (f) => '/api/photo?f=' + encodeURIComponent(f);
+  // Приложение на телефоне: фото берём с компьютера, а без него — прямо с вики, и храним у себя
+  async function save(f) {
+    const r = await (NET.down ? fetch(cdn(info(f)), { referrerPolicy: 'no-referrer' }) : fetch(NET.url(apiPath(f))));
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const b = await r.blob();
+    await NET.put(keyOf(f), b);
+    return b;
+  }
+  async function src(f) {
+    if (!NET) return apiPath(f);
+    if (ready.has(f)) return ready.get(f);
+    const url = URL.createObjectURL(await NET.get(keyOf(f)) || await save(f));
+    ready.set(f, url);
+    if (ready.size > 40) { const [old, u] = ready.entries().next().value; ready.delete(old); URL.revokeObjectURL(u); }
+    return url;
+  }
+  function show(img) {
+    const f = img.dataset.photo, box = img.parentElement;
+    if (!f || img.dataset.on) return;
+    img.dataset.on = '1'; box.classList.remove('fail');
+    img.onload = () => box.classList.add('ok');
+    const bad = () => { box.classList.add('fail'); delete img.dataset.on; };
+    img.onerror = (e) => { e.stopPropagation(); bad(); };
+    src(f).then((u) => { img.style.visibility = ''; img.src = u; }, bad);
+  }
+  const photoImg = (f, alt) => `<img data-photo="${esc(f)}" alt="${esc(alt || '')}" draggable="false">`;
+
+  // Все фото карты заранее. Телефон делает это сам, пока рядом компьютер; на компьютере — по кнопке.
+  let job = null;
+  const savedKey = (d) => `rb_photos_${d.db.map}`, savedSign = (d) => Object.values(d.db.photos).map((p) => p.v).sort().pop() + '/' + Object.keys(d.db.photos).length;
+  const allSaved = (d) => localStorage.getItem(savedKey(d)) === savedSign(d);
+  async function fill(mapId = ui.map.mapId) {
+    const d = data(mapId);
+    if (!d || job || allSaved(d) || (NET && NET.down)) return;
+    const list = Object.keys(d.db.photos), me = (job = { map: d.db.map, n: 0, of: list.length });
+    let bad = 0;
+    const have = new Set(NET ? await NET.get('photoList') || [] : []);
+    for (const f of list) {
+      if (job !== me || (NET && NET.down)) { bad++; break; }
+      try {
+        if (!NET) await fetch(apiPath(f)).then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); });
+        else if (!have.has(keyOf(f))) { await save(f); have.add(keyOf(f)); await new Promise((r) => setTimeout(r, 60)); }
+      } catch { if (++bad > 8) break; }
+      me.n++;
+      if (me.n % 10 === 0) { if (NET) NET.put('photoList', [...have]); fillNote(); }
+    }
+    if (NET) await NET.put('photoList', [...have]);
+    if (job !== me) return;
+    job = null;
+    if (!bad) localStorage.setItem(savedKey(d), savedSign(d));
+    fillNote();
+  }
+  function fillHtml() {
+    const d = data();
+    if (!d) return '';
+    const all = Object.keys(d.db.photos).length, where = NET || S.remote ? 'на телефоне' : 'на компьютере';
+    if (allSaved(d)) return `<div class="small good">${ic('circle-check', 'sm')} Все фото этой карты сохранены ${where}: ${all}. Интернет не нужен.</div>`;
+    if (job && job.map === d.db.map) return `<div class="small muted">${ic('download', 'sm')} Сохраняю фото: ${job.n} из ${job.of}</div><div class="bar" style="margin-top:6px"><div style="width:${job.n / job.of * 100}%"></div></div>`;
+    if (NET) return `<div class="small muted">${ic('info', 'sm')} Фото сохраняются на телефон сами, когда включён компьютер. Уже открытые видны и без интернета.</div>`;
+    if (S.remote) return '';
+    return `<button class="small" data-act="plSave">${ic('download', 'sm')} Скачать все фото карты: ${all}, около ${Math.round(all * 0.1)} МБ</button><div class="muted small" style="margin-top:6px">Уже открытые фото сохраняются сами и видны без интернета.</div>`;
+  }
+  const fillNote = () => { const el = $('#plFill'); if (el) el.innerHTML = fillHtml(); };
+
+  // ---------- карточка ----------
+  const STATUS = { 2: ['good', 'circle-check', 'Два источника', 'Точка есть и в данных tarkov.dev, и на карте вики, расхождение меньше 3 метров'], 1: ['muted', 'circle-dot', 'Один источник', 'Второго независимого подтверждения для этой точки нет'] };
+  const chip = (cls, icon, text, title = '') => `<span class="pl-chip ${cls}" title="${esc(title)}">${ic(icon, 'sm')} ${esc(text)}</span>`;
+  // Кадры карточки: { f, c, en, p, s, place, b, note }
+  function slides(d, e, view) {
+    const out = [], put = (ph, x) => (ph && ph.length ? ph.forEach(([f, c, en]) => out.push({ f, c, en, ...x })) : out.push({ ...x }));
+    if (view === 'key') {
+      const s = e.rec.spawn, here = st.group === null ? null : new Set(d.groups[st.group].pts.filter((x) => x.e === e.id && x.kind === 'key').map((x) => x.n));
+      const order = s.pts.map((x, n) => ({ x, n })).sort((a, b) => (here ? (here.has(b.n) ? 1 : 0) - (here.has(a.n) ? 1 : 0) : 0) || (a.x.b ?? 99) - (b.x.b ?? 99) || a.n - b.n);
+      order.forEach(({ x }, i) => put(x.ph, { p: x.p, s: x.s, place: i + 1, b: x.b, m: x.m, cont: x.c }));
+      for (const [f, c, en] of s.ph || []) out.push({ f, c, en, note: 'Общий вид, не точка' });
+    } else if (view === 'door') {
+      const r = e.rec.door, one = r.pts.length === 1 ? r.pts[0] : null;
+      const base = { p: one && one.p, s: one && one.s, b: r.b };
+      put(r.ph, { ...base, note: 'Дверь и путь к ней' });
+      for (const [f, c, en] of r.in || []) out.push({ f, c, en, ...base, note: 'За дверью' });
+    } else if (view === 'doc') {
+      const here = st.group === null ? null : new Set(d.groups[st.group].pts.filter((x) => x.e === e.id).map((x) => x.n));
+      e.docs.map((x, n) => ({ x, n })).sort((a, b) => (here ? (here.has(b.n) ? 1 : 0) - (here.has(a.n) ? 1 : 0) : 0) || a.n - b.n)
+        .forEach(({ x }, i) => put(x.ph, { p: x.p, s: x.s, place: i + 1, m: x.m }));
+    } else put(e.quest.ph, {});
+    return out;
+  }
+  let cur = null; // { d, e, view, list } — открытая карточка
+  const TITLES = { key: (e) => `Где лежит (${e.rec.spawn.pts.length})`, door: () => 'Что открывает' };
+  function open(id, view, group = null) {
+    const d = data(), e = d && d.entries.get(id);
+    if (!e) return;
+    Object.assign(st, { entry: id, view: e.kinds.includes(view) ? view : e.kinds[0], group, i: 0 });
+    setSide(true, 'places'); renderPane();
+    if (!PHONE()) MapView.pinsFit(group === null ? null : d.groups[group].pts.filter((x) => x.e === id && x.p).map((x) => xyz(x.p)));
+  }
+  function openGroup(i) {
+    const d = data(), ids = uniq(shown(d.groups[i]));
+    if (ids.length === 1) { const x = shown(d.groups[i])[0]; open(x.e, x.kind, i); return; }
+    Object.assign(st, { group: i, entry: null });
+    setSide(true, 'places'); renderPane();
+  }
+  const iconOf = (e) => (e.item ? iconImg(item(e.item), 'icon sm') : `<span class="pl-ico">${ic('scroll-text', 'sm')}</span>`);
+  function sub(e, only) {
+    const p = [], n = (l) => l.length;
+    if (e.rec) {
+      if (e.rec.spawn && (!only || only.key)) p.push(`может лежать: ${only ? only.key : n(e.rec.spawn.pts)} ${plural(only ? only.key : n(e.rec.spawn.pts), 'место', 'места', 'мест')}`);
+      if (e.rec.door && (!only || only.door)) p.push('дверь');
+    } else if (e.docs) p.push(`${only ? only.doc : n(e.docs)} ${plural(only ? only.doc : n(e.docs), 'место', 'места', 'мест')}`); else p.push(esc(trader(B.tasks[e.task].trader).name));
+    const x = e.rec ? (e.rec.door && e.rec.door.x) || (e.rec.spawn && e.rec.spawn.x) : e.quest && e.quest.x;
+    return p.join(' · ') + (x ? ` · <span class="warn">источники расходятся</span>` : '');
+  }
+  const row = (e, view, group, only) => `<div class="msr-i pl-row" data-act="plOpen" data-id="${e.id}" data-v="${view}" data-g="${group ?? ''}">${iconOf(e)}<span class="grow"><b>${esc(e.name)}</b><small>${sub(e, only)}</small></span>${ic('chevron-right', 'sm')}</div>`;
+  function rows(d, g) {
+    const by = {};
+    for (const x of shown(g)) { const r = (by[x.e] = by[x.e] || {}); r[x.kind] = (r[x.kind] || 0) + 1; }
+    return Object.entries(by).map(([id, only]) => row(d.entries.get(id), KINDS.find((k) => only[k[0]])[0], g.i, only)).join('');
+  }
+  const back = `<button class="icon-btn pl-back" data-act="plBack" title="Назад">${ic('undo-2')}</button>`;
+
+  function listHtml() {
+    const d = data();
+    if (!d) return `<div class="hint neutral small">${ic('camera', 'sm')}<div>Для этой карты фото ещё не собраны. Пока готовы: ${Object.keys(B.places || {}).map((nn) => { const m = Object.values(B.maps).find((x) => x.nn === nn); return m ? `<a href="#" data-act="lootMap" data-id="${m.id}">${esc(m.name)}</a>` : ''; }).join(', ')}.</div></div>`;
+    const groups = d.groups.map((g) => ({ g, n: uniq(shown(g)).length })).filter((x) => x.n).sort((a, b) => !a.g.name - !b.g.name || b.n - a.n);
+    const named = groups.filter((x) => x.g.name), rest = groups.filter((x) => !x.g.name);
+    const count = (k) => new Set(d.groups.flatMap((g) => g.pts.filter((x) => x.kind === k).map((x) => x.e))).size;
+    return `<div class="pl-kinds">${KINDS.map(([k, nm, icon]) => `<button class="small ${st.kinds[k] ? 'on' : ''}" data-act="plKind" data-v="${k}">${ic(icon, 'sm')} ${nm} <span class="cnt">${count(k)}</span></button>`).join('')}</div>
+      ${named.map(({ g, n }) => `<details class="pl-b" ${words().length || named.length < 4 ? 'open' : ''}><summary>${ic('house', 'sm')}<span class="grow">${esc(g.name)}</span><span class="cnt">${n}</span></summary>${rows(d, g)}</details>`).join('')}
+      ${rest.length ? `<div class="legend-sect" style="margin-top:12px">Отдельные места</div>${[...new Map(rest.flatMap(({ g }) => shown(g).map((x) => [x.e, g]))).entries()].map(([id]) => { const e = d.entries.get(id); return row(e, e.kinds.find((k) => st.kinds[k]), null); }).join('')}` : ''}
+      ${groups.length ? '' : `<div class="muted small" style="padding:12px 2px">${words().length ? 'Ничего не найдено. Попробуйте часть названия ключа или здания.' : 'Включите хотя бы один вид мест выше.'}</div>`}
+      <div id="plFill" style="margin-top:14px">${fillHtml()}</div>
+      <div class="muted small" style="margin-top:12px">Шанс появления пишем, только если его называет источник. ${`<a href="#sources">Откуда данные</a>`}</div>`;
+  }
+  function groupHtml(d, g) {
+    return `<div class="pl-title">${back}<div class="grow"><b>${esc(g.name || 'Рядом друг с другом')}</b><small>Выберите, что показать</small></div></div><div style="margin-top:8px">${rows(d, g)}</div>`;
+  }
+  function cardHtml() {
+    const { d, e, view, list } = cur, many = list.length > 1, photos = list.filter((x) => x.f).length;
+    const t = e.task && B.tasks[e.task];
+    const text = view === 'door' ? e.rec.door : view === 'key' ? e.rec.spawn : view === 'quest' ? e.quest : {};
+    return `<div class="pl-title">${back}${iconOf(e)}<div class="grow"><b>${esc(e.name)}</b>${e.item && e.rec ? `<small>${fleaPrice(item(e.item)) ? rub(fleaPrice(item(e.item))) + ' на барахолке' : 'на барахолке не продаётся'}</small>` : t ? `<small>Квест · ${esc(trader(t.trader).name)}</small>` : ''}</div></div>
+      ${e.kinds.length > 1 ? `<div class="seg" style="margin-top:10px">${e.kinds.map((k) => `<button class="small ${k === view ? 'on' : ''}" data-act="plView" data-v="${k}">${esc(TITLES[k](e))}</button>`).join('')}</div>` : ''}
+      <div class="pg"><div class="pg-track" id="pgTrack">${list.map((x, i) => `<div class="pg-s" ${x.f ? `data-act="plZoom" data-i="${i}"` : ''}>${x.f ? photoImg(x.f, x.c) + `<span class="pg-fail">${ic('wifi-off')}Фото не загрузилось. Первый раз нужен интернет</span>` : `<span class="pg-none">${ic('image')}Фото этого места нет</span>`}</div>`).join('')}</div>
+        ${many ? `<button class="pg-a l" data-act="plMove" data-v="-1" title="Предыдущее">${ic('chevron-right')}</button><button class="pg-a r" data-act="plMove" data-v="1" title="Следующее">${ic('chevron-right')}</button>` : ''}
+        ${photos ? `<span class="pg-z">${ic('maximize', 'sm')}</span>` : ''}<span class="pg-n" id="pgN"></span></div>
+      <div id="plInfo"></div>
+      ${text.t ? `<div class="pl-text">${view === 'door' ? `<b>Что открывает.</b> ` : ''}${esc(text.t)}${text.en ? ' <span class="muted">(на английском: перевода нет)</span>' : ''}</div>` : ''}
+      ${view === 'door' && e.rec.door.pts.length > 1 ? `<div class="row small" style="margin-top:8px"><span class="muted">Дверей: ${e.rec.door.pts.length}</span>${e.rec.door.pts.map((p, i) => `<button class="small" data-act="plGo" data-i="${i}">${ic('map-pin', 'sm')} ${i + 1}</button>`).join('')}</div>` : ''}
+      ${view === 'quest' && e.where.length ? `<div class="legend-sect" style="margin-top:12px">Точки на карте</div>${e.where.slice(0, 12).map((w, i) => `<div class="msr-i" data-act="plGo" data-i="${i}">${ic(w.may ? 'circle-help' : 'map-pin', 'sm')}<span class="grow" title="${esc(w.o.description)}">${esc(w.o.description)}${w.may ? ' <span class="muted">(возможное место)</span>' : ''}</span></div>`).join('')}` : ''}
+      ${text.x ? `<div class="pl-x">${ic('triangle-alert', 'sm')}<div><b>Источники расходятся.</b> ${esc(text.x[0].toUpperCase() + text.x.slice(1))}.</div></div>` : ''}
+      <div class="pl-src">${sourceLine(d, e, view)}</div>`;
+  }
+  function sourceLine(d, e, view) {
+    const r = e.rec || e.quest || {}, links = [];
+    if (r.wr) links.push(link(wikiUrl('ru', r.wr), 'вики на русском'));
+    if (r.w) links.push(link(wikiUrl('en', r.w), 'вики на английском'));
+    if (view === 'doc') links.push(link(wikiUrl('en', 'Map:' + d.db.title), 'карта вики'));
+    links.push(link('https://tarkov.dev/map/' + d.db.map, 'tarkov.dev'));
+    return `Источники: ${links.join(', ')}. Проверено ${date(d.db.checked)}, игра ${esc(d.db.game)}.`;
+  }
+  // Подпись под фото и точка на карте для текущего кадра
+  function sync(fromMap) {
+    const { d, e, view, list } = cur, x = list[st.i] || {}, box = $('#plInfo');
+    if (!box) return;
+    $('#pgN').textContent = `${st.i + 1}/${list.length}`;
+    const imgs = document.querySelectorAll('#pgTrack .pg-s img');
+    for (const im of imgs) if (Math.abs(Number(im.parentElement.dataset.i) - st.i) <= 1) show(im);
+    const fl = x.p && MapView.floorOf(xyz(x.p)), places = view === 'key' ? e.rec.spawn.pts.length : view === 'doc' ? e.docs.length : 0;
+    const where = [x.b !== undefined && x.b !== null ? d.db.buildings[x.b] : '', fl ? (fl.f === null ? 'этаж «Земля»' : fl.name) : ''].filter(Boolean).join(' · ');
+    const ph = x.f && d.db.photos[x.f];
+    box.innerHTML = `${x.c ? `<div class="pl-cap">${esc(x.c)}</div>` : ''}
+      ${where ? `<div class="pl-where">${ic('map-pin', 'sm')} ${esc(where)}</div>` : ''}
+      <div class="row pl-chips">${x.place && places > 1 ? chip('', 'list-checks', `Место ${x.place} из ${places}`) : ''}${x.note ? chip('', 'image', x.note) : ''}${x.p ? chip(...STATUS[x.s]) : x.place || (view === 'door' && !e.rec.door.pts.length) ? chip('warn', 'circle-help', 'Точная точка не подтверждена', 'Известно только здание: координат в источниках нет') : ''}${x.cont ? chip('', 'box', 'Внутри: ' + (B.containerNames[x.cont] || 'контейнер')) : ''}${x.m ? chip('warn', 'info', x.m === 'pvp' ? 'Только в PvP' : 'Только в PvE') : ''}</div>
+      ${x.p ? `<div class="row" style="margin-top:8px"><button class="small" data-act="plShow">${ic('map-pin', 'sm')} На карте</button>${MapView.pinBtn(xyz(x.p), e.name, view === 'door' ? 'lock' : e.docs ? 'file-text' : 'key-round')}</div>` : ''}
+      ${ph ? `<div class="pl-by">Фото: ${link(WIKI.en + 'File:' + encodeURIComponent(x.f.replace(/ /g, '_')), esc(ph.by))}, ${date(ph.d)}, Escape from Tarkov Wiki. Снимок игры © Battlestate Games</div>` : ''}`;
+    MapView.pins(pinsOf(), x.p || null, !fromMap && !PHONE());
+  }
+  // Номера всех мест открытой карточки
+  function pinsOf() {
+    const { e, view, list } = cur, seen = new Set(), out = [];
+    if (view === 'quest') return e.where.map((w, i) => ({ p: w.p, n: i + 1 }));
+    if (view === 'door') return e.rec.door.pts.map((x, i) => ({ p: xyz(x.p), n: e.rec.door.pts.length > 1 ? i + 1 : '', i: 0 }));
+    list.forEach((x, i) => { if (x.p && !seen.has(x.place)) { seen.add(x.place); out.push({ p: xyz(x.p), n: x.place, i }); } });
+    return out;
+  }
+  function pinClick(i) { if (i === undefined || !cur) return; setSide(true, 'places'); go(i, true); }
+  function go(i, fromMap) {
+    const n = cur.list.length;
+    st.i = (i + n) % n;
+    const t = $('#pgTrack');
+    if (t) t.scrollTo({ left: st.i * t.clientWidth, behavior: 'smooth' });
+    sync(fromMap);
+  }
+
+  function renderPane() {
+    const box = $('#placesPane');
+    if (!box) return;
+    const d = data();
+    if (d && st.entry && !d.entries.has(st.entry)) st.entry = null;
+    if (d && st.group !== null && !d.groups[st.group]) st.group = null;
+    cur = null;
+    if (d && st.entry) {
+      const e = d.entries.get(st.entry);
+      cur = { d, e, view: st.view, list: slides(d, e, st.view) };
+      if (st.i >= cur.list.length) st.i = 0;
+      box.innerHTML = cardHtml();
+      const t = $('#pgTrack');
+      [...t.children].forEach((s, i) => { s.dataset.i = i; });
+      t.scrollLeft = st.i * t.clientWidth;
+      let timer = 0;
+      t.addEventListener('scroll', () => { clearTimeout(timer); timer = setTimeout(() => { const i = Math.round(t.scrollLeft / Math.max(1, t.clientWidth)); if (cur && i !== st.i && cur.list[i]) { st.i = i; sync(); } }, 90); }, { passive: true });
+      sync();
+    } else {
+      MapView.pins(null);
+      if (d && st.group !== null) box.innerHTML = groupHtml(d, d.groups[st.group]);
+      else {
+        box.innerHTML = `${d ? `<label class="search" style="display:block">${ic('search', 'sm')}<input id="plQ" placeholder="Название ключа, здания, квеста…" autocomplete="off" value="${esc(st.q)}" style="width:100%"></label>` : ''}<div id="plList">${listHtml()}</div>`;
+        const inp = $('#plQ');
+        if (inp) inp.oninput = () => { st.q = inp.value; $('#plList').innerHTML = listHtml(); MapView.drawPlaces(); };
+      }
+    }
+    const body = $('#sideBody'); if (body && ui.map.tab === 'places') body.scrollTop = 0;
+  }
+  // Другая карта: прежняя карточка к ней не относится
+  function reset(mapId) { if (!cache || cache.id !== mapId) Object.assign(st, { group: null, entry: null, i: 0 }); data(mapId); renderPane(); if (NET) setTimeout(() => fill(mapId), 4000); }
+
+  const has = (id) => { const d = data(); return !!d && d.entries.has(id); };
+  // Кнопка в подсказке обычной метки
+  const popupBtn = (id, view) => (has(id) ? `<button class="small" style="margin-top:8px" data-act="plOpen" data-id="${id}" data-v="${view}">${ic('camera', 'sm')} Фото</button> ` : '');
+  function exitBlock(id) {
+    const d = data(), e = d && d.db.exits[id];
+    if (!e) return '';
+    return (e.ph ? `<button class="small" style="margin-top:8px" data-act="plExit" data-id="${esc(id)}">${ic('camera', 'sm')} ${e.ph.length > 1 ? `Фото: ${e.ph.length}` : 'Фото'}</button> ` : '')
+      + (e.x ? `<div class="small warn" style="margin-top:6px">${ic('triangle-alert', 'sm')} Источники расходятся: ${esc(e.x)}</div>` : '');
+  }
+
+  // ---------- просмотр на весь экран ----------
+  let box = null;
+  function zoom(list, i, title) {
+    if (box) closeZoom();
+    list = list.filter((x) => x.f);
+    box = document.createElement('div');
+    box.className = 'pv'; box.id = 'photoView';
+    box.innerHTML = `<div class="pv-stage"><img alt="" draggable="false"><span class="pg-fail">${ic('wifi-off')}Фото не загрузилось. Первый раз нужен интернет</span></div>
+      <div class="pv-top"><span class="pg-n"></span><b class="grow">${esc(title)}</b><button class="icon-btn" data-act="pvClose" title="Закрыть">${ic('x')}</button></div>
+      ${list.length > 1 ? `<button class="pg-a l" data-act="pvMove" data-v="-1" title="Предыдущее">${ic('chevron-right')}</button><button class="pg-a r" data-act="pvMove" data-v="1" title="Следующее">${ic('chevron-right')}</button>` : ''}
+      <div class="pv-cap"></div>`;
+    document.body.append(box);
+    const stage = $('.pv-stage', box), img = $('img', stage), v = { k: 1, x: 0, y: 0 };
+    const apply = () => {
+      const w = img.clientWidth * (v.k - 1) / 2, h = img.clientHeight * (v.k - 1) / 2;
+      v.x = Math.max(-w, Math.min(w, v.x)); v.y = Math.max(-h, Math.min(h, v.y));
+      img.style.transform = `translate(${v.x}px,${v.y}px) scale(${v.k})`;
+    };
+    // масштаб вокруг точки под пальцами или мышью
+    const scale = (k, cx, cy) => { k = Math.max(1, Math.min(6, k)); const r = stage.getBoundingClientRect(), dx = cx - r.left - r.width / 2, dy = cy - r.top - r.height / 2; v.x = dx - (dx - v.x) * k / v.k; v.y = dy - (dy - v.y) * k / v.k; v.k = k; apply(); };
+    box.go = (n) => {
+      i = (n + list.length) % list.length;
+      Object.assign(v, { k: 1, x: 0, y: 0 }); apply();
+      const x = list[i], ph = info(x.f);
+      stage.classList.remove('ok'); delete img.dataset.on; img.dataset.photo = x.f; img.removeAttribute('src'); show(img);
+      $('.pg-n', box).textContent = `${i + 1}/${list.length}`;
+      $('.pv-cap', box).innerHTML = `${x.c ? `<div>${esc(x.c)}</div>` : ''}<small>Фото: ${link(WIKI.en + 'File:' + encodeURIComponent(x.f.replace(/ /g, '_')), esc(ph.by))}, ${date(ph.d)}, Escape from Tarkov Wiki. Снимок игры © Battlestate Games</small>`;
+    };
+    box.at = () => list[i];
+    const ptr = new Map(); let start = null, moved = 0, lastTap = 0;
+    const mid = () => { const [a, b] = [...ptr.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) }; };
+    stage.addEventListener('pointerdown', (e) => { stage.setPointerCapture(e.pointerId); ptr.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (ptr.size === 1) { start = { x: e.clientX, y: e.clientY }; moved = 0; } else start = null; });
+    stage.addEventListener('pointermove', (e) => {
+      const p = ptr.get(e.pointerId);
+      if (!p) return;
+      if (ptr.size === 2) { const a = mid(); p.x = e.clientX; p.y = e.clientY; const b = mid(); v.x += b.x - a.x; v.y += b.y - a.y; scale(v.k * b.d / Math.max(1, a.d), b.x, b.y); return; }
+      moved += Math.abs(e.clientX - p.x) + Math.abs(e.clientY - p.y);
+      if (v.k > 1) { v.x += e.clientX - p.x; v.y += e.clientY - p.y; apply(); } else if (start) img.style.transform = `translateX(${e.clientX - start.x}px)`;
+      p.x = e.clientX; p.y = e.clientY;
+    });
+    const up = (e) => {
+      if (!ptr.delete(e.pointerId) || ptr.size) return;
+      const dx = start ? e.clientX - start.x : 0;
+      if (v.k === 1 && start && Math.abs(dx) > 60 && list.length > 1) { box.go(i + (dx < 0 ? 1 : -1)); return; }
+      if (v.k === 1) apply();
+      if (moved > 8 || e.type === 'pointercancel') return;
+      if (Date.now() - lastTap < 320) { lastTap = 0; if (v.k > 1) { v.k = 1; v.x = v.y = 0; apply(); } else scale(2.5, e.clientX, e.clientY); } else lastTap = Date.now();
+    };
+    stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+    stage.addEventListener('wheel', (e) => { e.preventDefault(); scale(v.k * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY); }, { passive: false });
+    box.go(i);
+    history.pushState({ photo: 1 }, ''); // кнопка «Назад» на телефоне закрывает фото, а не приложение
+  }
+  function closeZoom(back) {
+    if (!box) return;
+    const at = box.at();
+    box.remove(); box = null;
+    if (!back) history.back();
+    if (cur) { const i = cur.list.findIndex((x) => x.f === at.f); if (i >= 0 && i !== st.i) go(i); }
+  }
+  window.addEventListener('popstate', () => closeZoom(true));
+  document.addEventListener('keydown', (e) => {
+    if (box) { if (e.key === 'Escape') closeZoom(); else if (e.key === 'ArrowRight') box.go(idx() + 1); else if (e.key === 'ArrowLeft') box.go(idx() - 1); return; }
+    if (cur && view === 'map' && ui.map.side && ui.map.tab === 'places' && !/INPUT|SELECT/.test(document.activeElement.tagName)) { if (e.key === 'ArrowRight') { go(st.i + 1); e.stopPropagation(); } if (e.key === 'ArrowLeft') { go(st.i - 1); e.stopPropagation(); } }
+  }, true);
+  const idx = () => Number(($('.pg-n', box).textContent || '1').split('/')[0]) - 1;
+
+  // ---------- экран «Источники» ----------
+  const REPORT = [['Ключи, для которых есть дверь', 'keys', 'keysPhoto'], ['Места, где лежат ключи', 'spots', 'spotsPhoto'], ['Документы', 'docs', 'docsPhoto'], ['Выходы и переходы', 'exits', 'exitsPhoto'], ['Квесты', 'quests', 'questsPhoto']];
+  const MISSING = { key: 'Нет фото двери', point: 'Нет координат двери', spot: 'Нет фото места, где лежит ключ', exit: 'Нет фото выхода' };
+  function viewSources() {
+    const maps = Object.entries(B.places || {}), nameOf = (nn) => { const m = Object.values(B.maps).find((x) => x.nn === nn); return m ? m.name : nn; };
+    const src = (name, url, what, lic) => `<div class="li" style="align-items:flex-start"><div class="grow"><b>${link(url, name)}</b><div class="small">${what}</div><div class="muted small">${lic}</div></div></div>`;
+    const nameOfMiss = (db, [k, id, n]) => { if (k === 'exit') { const m = Object.values(B.maps).find((x) => x.nn === db.map), e = m && m.extracts.find((x) => x.id === id); return e ? e.name : id; } return item(id).n + (n > 1 ? ` (${n})` : ''); };
+    const conflicts = (db) => [
+      ...db.keys.flatMap((k) => [k.door, k.spawn].filter((x) => x && x.x).map((x) => [item(k.k).n, x.x])),
+      ...Object.entries(db.exits).filter(([, e]) => e.x).map(([id, e]) => [nameOfMiss(db, ['exit', id]), e.x]),
+      ...Object.entries(db.quests).filter(([id, q]) => q.x && B.tasks[id]).map(([id, q]) => [B.tasks[id].name, q.x])];
+    const authors = {};
+    for (const [, db] of maps) for (const p of Object.values(db.photos)) authors[p.by] = (authors[p.by] || 0) + 1;
+    return `<div class="grid cols2"><div class="grid" style="align-content:start">
+      ${maps.map(([nn, db]) => { const r = db.report, x = conflicts(db); return `<div class="card"><h3>${esc(nameOf(nn))}</h3>
+        <div class="muted small" style="margin-bottom:8px">Проверено ${date(db.checked)}, версия игры ${esc(db.game)}. Прочитано страниц вики: ${db.pageCount}.</div>
+        <table class="src-t"><tr><th></th><th>Всего</th><th>С фото</th></tr>${REPORT.map(([t, a, b]) => `<tr><td>${t}</td><td>${r[a]}</td><td class="${r[b] === r[a] ? 'good' : ''}">${r[b]}</td></tr>`).join('')}</table>
+        <div class="small" style="margin-top:8px">Подтверждены двумя источниками: двери ${r.doors2} из ${r.doors}, места ключей ${r.spots2} из ${r.spots}, документы ${r.docs2} из ${r.docs}.</div>
+        <details class="src-d"><summary>Чего не хватает (${r.missing.length})</summary>${Object.entries(MISSING).map(([k, t]) => { const l = r.missing.filter((m) => m[0] === k); return l.length ? `<div class="small"><b>${t}:</b> ${l.map((m) => esc(nameOfMiss(db, m))).join(', ')}</div>` : ''; }).join('')}</details>
+        <details class="src-d"><summary>Где источники расходятся (${x.length})</summary>${x.map(([n, t]) => `<div class="small"><b>${esc(n)}:</b> ${esc(t)}</div>`).join('')}</details>
+        <details class="src-d" data-photos="${nn}"><summary>Все фото: автор и ссылка (${Object.keys(db.photos).length})</summary><div class="src-ph"></div></details></div>`; }).join('')}
+    </div><div class="grid" style="align-content:start">
+      <div class="card"><h3>Откуда данные</h3><div class="list">
+        ${src('tarkov.dev', 'https://tarkov.dev', 'Координаты дверей, предметов, выходов, контейнеров и целей квестов, цены.', 'Открытые данные сообщества, взяты из файлов игры. Часть описаний они сами берут с вики, поэтому совпадение текста вторым источником не считаем, только совпадение координат.')}
+        ${src('Escape from Tarkov Wiki', 'https://escapefromtarkov.fandom.com', 'Фото, описания мест, что открывает ключ, отметки на интерактивной карте.', 'Тексты: CC BY-NC-SA 3.0. Снимки сделаны в игре, права на неё у Battlestate Games.')}
+        ${src('tarkov-dev-svg-maps', 'https://github.com/the-hideout/tarkov-dev-svg-maps', 'Нарисованные схемы карт и точные контуры опасных зон. Авторы: Shebuka и участники.', 'CC BY-NC-SA 4.0.')}
+        ${src('Single Player Tarkov', 'https://github.com/sp-tarkov/server-csharp', 'Как часто контейнеры стоят на своих местах.', 'CC BY-NC-SA 4.0.')}
+      </div></div>
+      <div class="card"><h3>Что значат отметки</h3><div class="list small">
+        <div>${chip(...STATUS[2])} Точка из файлов игры и отметка на карте вики совпали с точностью до 3 метров.</div>
+        <div>${chip(...STATUS[1])} Место известно только из одного источника.</div>
+        <div>${chip('warn', 'circle-help', 'Точная точка не подтверждена')} Есть фото или описание, но координат нет: показываем только здание.</div>
+        <div>${chip('warn', 'triangle-alert', 'Источники расходятся')} Показываем оба варианта, а не выбираем за вас.</div></div></div>
+      <div class="card"><h3>Авторы фото</h3><div class="small">Снимки загрузили участники вики:</div>
+        <div class="row" style="margin-top:8px">${Object.entries(authors).sort((a, b) => b[1] - a[1]).map(([n, c]) => `<span class="pill">${link(WIKI.en + 'User:' + encodeURIComponent(n.replace(/ /g, '_')), esc(n))} <span class="muted">${c}</span></span>`).join('')}</div>
+        <div class="muted small" style="margin-top:10px">Фото не входят в программу. Она берёт их с вики, когда вы открываете место, и дальше хранит у вас.</div></div>
+    </div></div>`;
+  }
+  // Полный список фото длинный — строим, только когда его раскрыли
+  document.addEventListener('toggle', (e) => {
+    const nn = e.target.dataset && e.target.dataset.photos, out = nn && $('.src-ph', e.target);
+    if (!out || !e.target.open || out.childElementCount) return;
+    out.innerHTML = Object.entries(B.places[nn].photos).map(([f, p]) => `<div class="small">${link(WIKI.en + 'File:' + encodeURIComponent(f.replace(/ /g, '_')), esc(f))} <span class="muted">${esc(p.by)}, ${date(p.d)}. ${p.lic ? 'На вики помечено как материал игры © Battlestate Games' : 'Лицензия на вики не указана, снимок игры © Battlestate Games'}</span></div>`).join('');
+  }, true);
+
+  const acts = {
+    plOpen: (el) => { const d = el.dataset; MapView.closePopup(); open(d.id, d.v, d.g ? Number(d.g) : null); },
+    plBack: () => { const d = data(); if (st.entry) { st.entry = null; if (st.group !== null && uniq(shown(d.groups[st.group])).length < 2) st.group = null; } else st.group = null; renderPane(); },
+    plKind: (el) => { st.kinds[el.dataset.v] = !st.kinds[el.dataset.v]; $('#plList').innerHTML = listHtml(); MapView.drawPlaces(); },
+    plView: (el) => { st.view = el.dataset.v; st.i = 0; renderPane(); },
+    plMove: (el) => go(st.i + Number(el.dataset.v)),
+    plZoom: (el) => { const at = cur.list[Number(el.dataset.i)], l = cur.list.filter((x) => x.f); if (el.classList.contains('fail')) show($('img', el)); else zoom(l, l.indexOf(at), cur.e.name); },
+    plExit: (el) => { const e = data().db.exits[el.dataset.id], m = B.maps[ui.map.mapId], x = [...m.extracts, ...m.transits].find((y) => y.id === el.dataset.id); zoom(e.ph.map(([f, c, en]) => ({ f, c, en })), 0, x ? x.name : ''); },
+    plShow: () => { const x = cur.list[st.i]; if (PHONE()) setSide(false); MapView.showPoint(xyz(x.p)); },
+    plGo: (el) => { const i = Number(el.dataset.i), p = cur.view === 'quest' ? cur.e.where[i].p : xyz(cur.e.rec.door.pts[i].p); if (PHONE()) setSide(false); MapView.showPoint(p); },
+    plSave: () => { fill(); fillNote(); },
+    pvClose: () => closeZoom(), pvMove: (el) => box.go(idx() + Number(el.dataset.v)),
+  };
+  function act(name, el) { if (!acts[name]) return false; acts[name](el); return true; }
+
+  return { act, data, marks, searchList, open, openGroup, pinClick, renderPane, reset, popupBtn, exitBlock, viewSources, has };
+})();

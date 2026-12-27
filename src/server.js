@@ -12,6 +12,7 @@ const MIME = {
 };
 
 const { buildShell } = require('./shell');
+const { imageType } = require('./places');
 
 const RENDERER_DIR = path.join(__dirname, 'renderer');
 const LEAFLET_DIR = path.join(path.dirname(require.resolve('leaflet/package.json')), 'dist');
@@ -59,7 +60,7 @@ function createHandler(ctx, { requireToken }) {
   function send(req, res, code, body, type = 'application/json; charset=utf-8', extraHeaders = {}) {
     let buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
     const headers = { 'Content-Type': type, 'Cache-Control': 'no-store', ...extraHeaders };
-    if (buf.length > 4096 && /gzip/.test(req.headers['accept-encoding'] || '') && !/image\/(png|webp)/.test(type)) {
+    if (buf.length > 4096 && /gzip/.test(req.headers['accept-encoding'] || '') && !/image\/(png|webp|jpeg)/.test(type)) {
       buf = zlib.gzipSync(buf, { level: 5 });
       headers['Content-Encoding'] = 'gzip';
     }
@@ -181,6 +182,10 @@ function createHandler(ctx, { requireToken }) {
       if (p === '/api/tile') {
         const png = await ctx.tile(url.searchParams.get('url'));
         return png ? send(req, res, 200, png, 'image/png', { 'Cache-Control': 'private, max-age=604800' }) : send(req, res, 404, { error: 'нет снимка' });
+      }
+      if (p === '/api/photo') {
+        const img = await ctx.photo(url.searchParams.get('f'));
+        return img ? send(req, res, 200, img, imageType(img), { 'Cache-Control': 'private, max-age=2592000' }) : send(req, res, 404, { error: 'нет такого фото' });
       }
       if (p === '/api/svg') {
         const svg = await ctx.svg(url.searchParams.get('url'));

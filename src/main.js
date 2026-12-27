@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const { Store, applyOps, newLootRaid } = require('./store');
 const { createTiles } = require('./tiles');
+const { createPhotos } = require('./places');
 const { DataManager } = require('./data');
 const { GameWatcher, raidFromEvents, normalizeScreenshotsPath, normalizeLogsPath, countTarkovShots } = require('./gamewatch');
 const { createHandler, listen } = require('./server');
@@ -281,6 +282,8 @@ function toggleQuick() {
 
 let tileCache = null;
 const tiles = (url) => (tileCache = tileCache || createTiles(path.join(app.getPath('userData'), 'cache', 'tiles')))(url);
+let photoCache = null;
+const photos = (file) => (photoCache = photoCache || createPhotos(path.join(app.getPath('userData'), 'cache', 'photos')))(file);
 const svgCacheDir = () => path.join(app.getPath('userData'), 'cache', 'svg');
 
 const ctx = {
@@ -361,6 +364,7 @@ const ctx = {
   },
   priceHistory: (id) => data.priceHistory(store.mode(), id),
   tile: (url) => tiles(url),
+  photo: (file) => photos(file),
   svg: async (url) => {
     const u = new URL(url);
     if (!['assets.tarkov.dev', 'raw.githubusercontent.com'].includes(u.hostname) || !u.pathname.endsWith('.svg')) {

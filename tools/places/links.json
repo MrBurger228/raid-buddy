@@ -1,0 +1,22 @@
+{
+  "streets-of-tarkov": {
+    "X-ray room key": {
+      "XRayStreetsVetClinic1.png": [213.29, 1.55, 172.63],
+      "XRayStreetsVetClinic3.png": [230.07, 5.09, 175.25],
+      "XRayStreetsPolyclinic1.png": [182.93, 0.06, 118.49],
+      "XRayStreetsPolyclinic2.png": [182.72, 3.06, 123.87]
+    },
+    "docs": {
+      "Financial documents streets of tarkov spawn 5.png": [-41.51, 6.39, -45.62],
+      "Financial documents streets of tarkov spawn 8.png": [-88.99, 5.93, 72.25],
+      "Financial documents streets of tarkov spawn 9.png": [-31.39, 7.52, -113.87],
+      "Financial documents streets of tarkov spawn 10.png": [-163.53, 6.95, 228.01],
+      "Financial documents streets of tarkov spawn 12.png": [136.64, 6.67, 370.82],
+      "User documentation streets of tarkov spawn 4.png": [-170.89, 7.01, 223.75],
+      "User documentation streets of tarkov spawn 7.png": [-38.07, 7.52, -110.91],
+      "User documentation streets of tarkov spawn 8.png": [-26.41, 5.88, -36.14],
+      "User documentation streets of tarkov spawn 14.png": [139.57, 7.33, 376.78],
+      "User documentation streets of tarkov spawn 15.png": [135.2, -2.67, 2.83]
+    }
+  }
+}
