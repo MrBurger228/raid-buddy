@@ -425,14 +425,69 @@ const Places = (() => {
   // Другая карта: прежняя карточка к ней не относится
   function reset(mapId) { if (!cache || cache.id !== mapId) Object.assign(st, { group: null, entry: null, i: 0, first: null, near: false }); data(mapId); renderPane(); askPack(); if (NET) setTimeout(() => fill(mapId), 4000); }
 
-  const has = (id) => { const d = data(); return !!d && d.entries.has(id); };
-  // Кнопка в подсказке обычной метки
-  const popupBtn = (id, view) => (has(id) ? `<button class="small" style="margin-top:8px" data-act="plOpen" data-id="${id}" data-v="${view}">${ic('camera', 'sm')} Фото</button> ` : '');
-  function exitBlock(id) {
+
+  // ---------- фото прямо в окошке точки ----------
+  // Координаты из одних и тех же данных игры, поэтому совпадают почти точно. Метка с карты вики без высоты сюда не годится: этаж неизвестен
+  const samePlace = (a, p) => a[1] !== null && Math.hypot(a[0] - p.x, a[2] - p.z) < 1 && (p.y === undefined || Math.abs(a[1] - p.y) < 2);
+  const phs = (l, x) => (l || []).map(([f, c]) => ({ f, c, ...x }));
+  function gallery(list, title) {
+    const seen = new Set();
+    list = list.filter((x) => !seen.has(x.f) && seen.add(x.f));
+    if (!list.length) return '';
+    return `<div class="pg-pop"><div class="pg" data-t="${esc(title)}"><div class="pg-track">${list.map((x) => `<div class="pg-s" data-act="plPopZoom" data-c="${esc(x.c || '')}" data-note="${esc(x.note || '')}">${photoImg(x.f, x.c)}<span class="pg-fail"></span></div>`).join('')}</div>
+      ${list.length > 1 ? `<button class="pg-a l" data-act="plPopMove" data-v="-1" title="Предыдущее">${ic('chevron-right')}</button><button class="pg-a r" data-act="plPopMove" data-v="1" title="Следующее">${ic('chevron-right')}</button>` : ''}
+      <span class="pg-z">${ic('maximize', 'sm')}</span><span class="pg-n"></span></div><div class="pg-cap"></div></div>`;
+  }
+  // Точки с лутом: pts — [{ p, ids }], ids — что здесь ищут. Сначала фото искомого, потом того же места для других ключей
+  function spotPhotos(pts, title) {
+    const d = data();
+    if (!d) return '';
+    const all = d.groups.flatMap((g) => g.pts).filter((x) => x.p && (x.kind === 'key' || x.kind === 'doc'));
+    const own = [], same = [], wide = [];
+    // у ключа есть карточка, даже если именно этой точки на вики нет
+    const id = pts.flatMap((x) => x.ids).find((i) => d.entries.has('d:' + i) || (d.entries.has('k:' + i) && d.entries.get('k:' + i).rec.spawn));
+    const known = id && (d.entries.get('d:' + id) || d.entries.get('k:' + id));
+    for (const { p, ids } of pts) for (const x of all) {
+      if (!samePlace(x.p, p)) continue;
+      const e = d.entries.get(x.e), mine = ids.includes(e.item), at = x.kind === 'key' ? e.rec.spawn.pts[x.n] : e.docs[x.n];
+      if (!mine) { same.push(...phs(at.ph, { note: 'Это же место, снято для: ' + e.name })); continue; }
+      own.push(...phs(at.ph));
+      if (e.rec) wide.push(...phs(e.rec.spawn.ph, { note: 'Общий вид, не точка' }));
+    }
+    const list = [...own, ...(own.length ? [] : same), ...wide], n = known ? (known.rec ? known.rec.spawn.pts : known.docs).length : 0;
+    return (n > 1 ? cardBtn(known.id, known.kinds[0], `Все места: ${n}`) : '') + (gallery(list, title) || (known ? `<div class="muted small" style="margin-top:8px">${ic('image', 'sm')} Фото этого места на вики нет</div>` : ''));
+  }
+  const cardBtn = (id, view, text) => `<button class="small" style="margin-top:8px" data-act="plOpen" data-id="${id}" data-v="${view}">${ic('list-checks', 'sm')} ${text}</button>`;
+  function doorPhotos(key) {
+    const d = data(), e = d && d.entries.get('k:' + key), r = e && e.rec.door;
+    return r ? gallery([...phs(r.ph, { note: 'Дверь и путь к ней' }), ...phs(r.in, { note: 'За дверью' })], e.name) : '';
+  }
+  // Где лежит сам ключ от этой двери
+  function keyBtn(key) {
+    const d = data(), e = d && d.entries.get('k:' + key);
+    return e && e.rec.spawn ? cardBtn(e.id, 'key', 'Где лежит ключ') + ' ' : '';
+  }
+  function questPhotos(id) { const d = data(), e = d && d.entries.get('q:' + id); return e ? gallery(phs(e.quest.ph), e.name) : ''; }
+  function exitPhotos(id, name) {
     const d = data(), e = d && d.db.exits[id];
-    if (!e) return '';
-    return (e.ph ? `<button class="small" style="margin-top:8px" data-act="plExit" data-id="${esc(id)}">${ic('camera', 'sm')} ${e.ph.length > 1 ? `Фото: ${e.ph.length}` : 'Фото'}</button> ` : '')
-      + (e.x ? `<div class="small warn" style="margin-top:6px">${ic('triangle-alert', 'sm')} Источники расходятся: ${esc(e.x)}</div>` : '');
+    return e ? (e.x ? `<div class="small warn" style="margin-top:6px">${ic('triangle-alert', 'sm')} Источники расходятся: ${esc(e.x)}</div>` : '') + gallery(phs(e.ph), name) : '';
+  }
+  // Окошко открылось: грузим фото, которое видно, и следующее
+  const popAt = (t) => Math.round(t.scrollLeft / Math.max(1, t.clientWidth));
+  function popupOpened(el) {
+    const box = el && $('.pg-pop', el), t = box && $('.pg-track', box);
+    if (!t) return;
+    const turn = () => {
+      const i = popAt(t), s = t.children[i];
+      if (!s) return;
+      $('.pg-n', box).textContent = `${i + 1}/${t.children.length}`;
+      for (const x of [s, s.nextElementSibling]) if (x) show($('img', x));
+      const { c, note } = s.dataset;
+      $('.pg-cap', box).innerHTML = `${c ? `<b>${esc(c)}</b>` : ''}${note ? `<span class="muted">${esc(note)}</span>` : ''}<span class="muted">Фото: ${esc(info($('img', s).dataset.photo).by)}, Escape from Tarkov Wiki</span>`;
+    };
+    let timer = 0;
+    t.addEventListener('scroll', () => { clearTimeout(timer); timer = setTimeout(turn, 90); }, { passive: true });
+    turn();
   }
 
   // ---------- просмотр на весь экран ----------
@@ -565,7 +620,8 @@ const Places = (() => {
     plClear: () => { st.q = ''; renderPane(); MapView.drawPlaces(); renderNear(); },
     plMove: (el) => go(st.i + Number(el.dataset.v)),
     plZoom: (el) => { const at = cur.list[Number(el.dataset.i)], l = cur.list.filter((x) => x.f); if (el.classList.contains('fail')) show($('img', el)); else zoom(l, l.indexOf(at), cur.e.name); },
-    plExit: (el) => { const e = data().db.exits[el.dataset.id], m = B.maps[ui.map.mapId], x = [...m.extracts, ...m.transits].find((y) => y.id === el.dataset.id); zoom(e.ph.map(([f, c, en]) => ({ f, c, en })), 0, x ? x.name : ''); },
+    plPopMove: (el) => { const t = $('.pg-track', el.closest('.pg')), n = t.children.length; t.scrollTo({ left: ((popAt(t) + Number(el.dataset.v) + n) % n) * t.clientWidth, behavior: 'smooth' }); },
+    plPopZoom: (el) => { if (el.classList.contains('fail')) return show($('img', el)); const all = [...el.parentElement.children]; zoom(all.map((s) => ({ f: $('img', s).dataset.photo, c: s.dataset.c || s.dataset.note })), all.indexOf(el), el.closest('.pg').dataset.t); },
     plShow: () => { const x = cur.list[st.i]; if (SMALL()) setSide(false); MapView.showPoint(xyz(x.p)); },
     plGo: (el) => { const i = Number(el.dataset.i), p = cur.view === 'quest' ? cur.e.where[i].p : xyz(cur.e.rec.door.pts[i].p); if (SMALL()) setSide(false); MapView.showPoint(p); },
     plSave: () => { fill(); fillNote(); },
@@ -573,5 +629,5 @@ const Places = (() => {
   };
   function act(name, el) { if (!acts[name]) return false; acts[name](el); return true; }
 
-  return { renderNear, act, data, marks, searchList, open, openGroup, pinClick, renderPane, reset, popupBtn, exitBlock, viewSources, has };
+  return { renderNear, act, data, marks, searchList, open, openGroup, pinClick, renderPane, reset, spotPhotos, doorPhotos, keyBtn, questPhotos, exitPhotos, popupOpened, viewSources };
 })();

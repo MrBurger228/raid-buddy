@@ -206,7 +206,7 @@ const MapView = (() => {
   const LAYERS = [
     ['pmc', 'Выходы ЧВК без условий', '#7fc06b', true, 'main'], ['pmcif', 'Выходы ЧВК с условием', '#ff9b3d', true, 'main'],
     ['scav', 'Выходы Дикого', '#e3c94f', true, 'main'], ['shared', 'Общие / совместные', '#b58be0', true, 'main'],
-    ['rooms', 'Почти всегда есть лут (под ключ)', '#8be05a', true, 'main'], ['places', 'Места с фото', '#ffe08a', true, 'main'],
+    ['rooms', 'Почти всегда есть лут (под ключ)', '#8be05a', true, 'main'], ['places', 'Места с фото', '#ffe08a', true, 'photo'],
     ['transits', 'Переходы на другие карты', '#5fd0d6', true, 'main'], ['quests', 'Цели квестов', '#ff8c3a', true, 'main'],
     ['squad', 'Отряд и его метки', '#ff7ab6', true, 'main'], ['custom', 'Мои метки', '#4fb3ff', true, 'main'], ['trail', 'Мой путь', '#ffd75e', true, 'main'], ['labels', 'Названия мест', '#ffffff', true, 'main'],
     ['bosses', 'Боссы', '#e0534a', true, 'danger'], ['hazards', 'Опасные зоны', '#d9433a', true, 'danger'], ['hazbox', 'Опасные зоны: грубые границы из данных игры', '#b0584f', false, 'danger'], ['snipers', 'Снайперы-Дикие', '#d36bd3', false, 'danger'],
@@ -645,7 +645,7 @@ const MapView = (() => {
   function goto(i) {
     const e = sidx[i];
     if (!e || !map) return;
-    if (!layersState()[e.g]) { toggleLayer(e.g); renderLayerList(); }
+    if (e.g !== 'places' && !layersState()[e.g]) { toggleLayer(e.g); renderLayerList(); }
     showPoint(e.p);
     setTimeout(() => e.ref.openPopup && e.ref.openPopup(), 400);
   }
@@ -678,7 +678,8 @@ const MapView = (() => {
   function layerListHtml() {
     const st = layersState();
     const sect = (key) => allLayers().filter((l) => l[4] === key && (counts[l[0]] || ALWAYS.includes(l[0])));
-    return `<div class="row" style="gap:6px;margin-bottom:6px"><button class="small grow" data-act="layersAll" data-v="1">${ic('eye', 'sm')} Показать всё</button><button class="small grow" data-act="layersAll" data-v="0">${ic('eye-off', 'sm')} Скрыть всё</button></div>` +
+    const photos = counts.places ? `<label class="layer-toggle layer-photo"><input type="checkbox" data-layer="places" ${st.places ? 'checked' : ''}>${layerSw('places', layerColor('places'))}<span class="grow"><b>Значки фото на карте</b><small>Без них фото всё равно видно в окошке точки</small></span></label>` : '';
+    return photos + `<div class="row" style="gap:6px;margin-bottom:6px"><button class="small grow" data-act="layersAll" data-v="1">${ic('eye', 'sm')} Показать всё</button><button class="small grow" data-act="layersAll" data-v="0">${ic('eye-off', 'sm')} Скрыть всё</button></div>` +
       SECTIONS.map(([key, name]) => {
         const list = sect(key);
         if (!list.length) return '';
@@ -785,15 +786,15 @@ const MapView = (() => {
       if (taskStatus(t.id) !== 'active' || isDeferred(t.id)) continue;
       for (const o of t.objectives) {
         if (objComplete(o)) continue;
-        const popup = `<b>${esc(t.name)}</b><br>${ic(OBJ_ICON[o.type] || 'circle', 'sm')} ${esc(o.description)}<br><span class="muted">${esc(trader(t.trader).name)}</span><br>${Places.popupBtn('q:' + t.id, 'quest')}`;
+        const popup = (may = '') => `<b>${esc(t.name)}</b><br>${ic(OBJ_ICON[o.type] || 'circle', 'sm')} ${esc(o.description)}<br><span class="muted">${esc(trader(t.trader).name)}</span>${may}${Places.questPhotos(t.id)}`;
         for (const z of o.zones || []) {
           if (!ids.includes(z.map) || !z.position) continue;
-          addMarker('quests', { ...z.position, y: z.position.y }, '#ff8c3a', popup, { size: 22, text: 'target', label: t.name, search: t.name + ' ' + (o.description || '') });
+          addMarker('quests', { ...z.position, y: z.position.y }, '#ff8c3a', () => popup(), { size: 22, text: 'target', label: t.name, search: t.name + ' ' + (o.description || '') });
           addOutline('quests', z.outline, '#ff8c3a');
         }
         for (const loc of o.possibleLocations || []) {
           if (!ids.includes(loc.map)) continue;
-          for (const p of loc.positions || []) addMarker('quests', p, '#ffb13a', popup + '<br><i>возможное место предмета</i>', { size: 18, text: 'circle-help', label: t.name });
+          for (const p of loc.positions || []) addMarker('quests', p, '#ffb13a', () => popup('<br><i>возможное место предмета</i>'), { size: 18, text: 'circle-help', label: t.name });
         }
       }
     }
@@ -841,6 +842,10 @@ const MapView = (() => {
     const seen = ui.map.views[id]; // вернуться туда, где карту смотрели в прошлый раз
     if (seen) map.setView(seen.c, seen.z, { animate: false });
     markersAsOne();
+    // на телефоне подсказка и кнопки закрывали бы окошко точки — прячем их, пока оно открыто
+    map.on('popupopen', (e) => { $('#mapwrap').classList.add('has-pop'); Places.popupOpened(e.popup.getElement()); });
+    map.on('popupclose', () => $('#mapwrap').classList.remove('has-pop'));
+    $('#mapwrap').classList.remove('has-pop');
 
     for (const [k] of allLayers()) {
       groups[k] = L.layerGroup();
@@ -852,11 +857,11 @@ const MapView = (() => {
     for (const e of m.extracts) {
       const unknown = !!(e.cond && e.cond.unknown), g = exitGroup(e), who = { pmc: 'ЧВК', pmcif: 'ЧВК', scav: 'Дикий', shared: 'общий для ЧВК и Дикого' }[g];
       const at = e.cond && e.cond.outside ? { x: e.position.x, z: e.position.z } : e.position; // без высоты метка видна на всех этажах
-      addMarker(g, at, layerColor(g), () => exitPopup(e, who) + '<br>' + Places.exitBlock(e.id) + pinBtn(e.position, e.name, 'door-open'), { size: 24, text: e.cond ? e.cond.ic : 'door-open', tag: e.cond && !(unknown && near(e, 40)) ? e.cond.s : '', label: e.name,
+      addMarker(g, at, layerColor(g), () => exitPopup(e, who) + '<br>' + pinBtn(e.position, e.name, 'door-open') + Places.exitPhotos(e.id, e.name), { size: 24, text: e.cond ? e.cond.ic : 'door-open', tag: e.cond && !(unknown && near(e, 40)) ? e.cond.s : '', label: e.name,
         z: g === 'scav' || unknown ? 0 : e.cond ? 500 : 600, exit: e, dx: (g === 'scav' || unknown) && near(e, 15) ? 18 : 0,
         search: `${e.name} выход ${g === 'scav' ? '' : e.cond ? 'с условием ' + e.cond.s : 'без условий'}` });
     }
-    for (const t of m.transits) addMarker('transits', t.position, '#5fd0d6', () => `<b>${esc(t.name)}</b><br>Переход на: ${esc(mapName(t.to))}<br>${Places.exitBlock(t.id)}`, { size: 24, text: 'arrow-left-right', label: t.name });
+    for (const t of m.transits) addMarker('transits', t.position, '#5fd0d6', () => `<b>${esc(t.name)}</b><br>Переход на: ${esc(mapName(t.to))}${Places.exitPhotos(t.id, t.name)}`, { size: 24, text: 'arrow-left-right', label: t.name });
     drawHazards(m, useSat || !cfg.svgPath);
     for (const b of m.bosses) {
       const mob = B.mobs[b.mob];
@@ -878,12 +883,12 @@ const MapView = (() => {
     const roomAt = (l) => m.rooms.find((r) => r.key === l.key && LootFinder.dist(r.position, l.position) < 15);
     for (const l of m.locks) {
       const it = item(l.key), r = roomAt(l);
-      dotOn('keys', l.position, colorOf.keys, () => `<b>${esc(it.n)}</b><br>${iconImg(it, 'icon sm')} ${rub(fleaPrice(it))}${l.power ? '<br>' + ic('zap', 'sm') + ' нужно электричество' : ''}${r ? roomInside(r) : ''}<br>${Places.popupBtn('k:' + l.key, 'door')}${pinBtn(l.position, it.n, 'key-round')}`, 20, it.n + ' ' + (it.s || ''), it.n);
+      dotOn('keys', l.position, colorOf.keys, () => `<b>${esc(it.n)}</b><br>${iconImg(it, 'icon sm')} ${rub(fleaPrice(it))}${l.power ? '<br>' + ic('zap', 'sm') + ' нужно электричество' : ''}${r ? roomInside(r) : ''}<br>${Places.keyBtn(l.key)}${pinBtn(l.position, it.n, 'key-round')}${Places.doorPhotos(l.key)}`, 20, it.n + ' ' + (it.s || ''), it.n);
     }
     for (const r of m.rooms) {
       if (!r.sure.length) continue;
       const it = item(r.key);
-      addMarker('rooms', r.position, layerColor('rooms'), () => `<b>${esc(roomName(r))}</b>${roomInside(r)}${pinBtn(r.position, roomName(r), 'gem')}`,
+      addMarker('rooms', r.position, layerColor('rooms'), () => `<b>${esc(roomName(r))}</b>${roomInside(r)}${pinBtn(r.position, roomName(r), 'gem')}${Places.doorPhotos(r.key)}`,
         { size: 24, text: 'gem', tag: roomTag(r), label: roomName(r), search: `${it.n} ${r.sure.map((id) => item(id).n).join(' ')}` });
     }
     const SIDE_RU = { pmc: 'ЧВК', scav: 'Дикие', all: 'все' };
@@ -901,7 +906,7 @@ const MapView = (() => {
       if (!lays.length) lays.push('l_other');
       const names = l.items.map((id) => { const it = item(id); return it.n + ' ' + (it.s || ''); }).join(' | ');
       const top = item(l.items[0]);
-      for (const g of lays) dotOn(g, l.position, colorOf[g], () => loosePopup(l) + pinBtn(l.position, top.n, LAYER_IC[g]), 18, names, top.n);
+      for (const g of lays) dotOn(g, l.position, colorOf[g], () => loosePopup(l) + pinBtn(l.position, top.n, LAYER_IC[g]) + ' ' + Places.spotPhotos([{ p: l.position, ids: l.items }], top.n), 18, names, top.n);
     }
     for (const lab of cfg.labels || []) {
       const p = { x: lab.position[0], z: lab.position[1], y: lab.position[2] ?? (lab.top !== undefined ? (lab.top + lab.bottom) / 2 : undefined) };
@@ -1140,7 +1145,7 @@ const MapView = (() => {
     for (const c of list.reverse()) { // лучшие рисуем последними — они сверху
       const x = c.pts[0], size = 22 + Math.round(8 * x.t);
       const m = iconDot(x.p, sprite(pointIc(x), LootFinder.color(Math.round(x.t * 12) / 12), size, x.kind === 'cont', c.pts.length > 1 ? c.pts.length : 0), size, true);
-      m.bindPopup(() => finderPopup(c.pts), { maxWidth: 300 }).addTo(map);
+      m.bindPopup(() => finderPopup(c.pts), { maxWidth: popWidth() }).addTo(map);
       finder.marks.push(m);
     }
   }
@@ -1155,7 +1160,12 @@ const MapView = (() => {
     return Object.entries(kinds).slice(0, 4).map(([name, { x, n }]) => `<div class="fp"><div class="row"><b class="grow">${esc(name)}${n > 1 ? ' ×' + n : ''}</b>${chanceTag(x)}</div>${x.kind === 'cont' ? presentNote(x.cid) : ''}
       <div class="loose-list">${x.items.slice(0, 5).map((i) => { const it = item(i.id); return `<div class="row small">${iconImg(it, 'icon sm')}<span class="grow">${esc(it.n)}</span></div>`; }).join('')}</div></div>`).join('')
       + (key ? `<div class="small warn" style="margin-top:6px">${ic('key-round', 'sm')} Рядом запертая дверь: ${esc(key)}</div>` : '')
-      + `<button class="small" style="margin-top:8px" data-act="lootDone" data-id="${pts.map((x) => LootFinder.keyOf(x.p)).join(',')}">${ic('check', 'sm')} Здесь уже был</button> ${pinBtn(pts[0].p, pointName(pts[0]), pointIc(pts[0]))}`;
+      + `<button class="small" style="margin-top:8px" data-act="lootDone" data-id="${pts.map((x) => LootFinder.keyOf(x.p)).join(',')}">${ic('check', 'sm')} Здесь уже был</button> ${pinBtn(pts[0].p, pointName(pts[0]), pointIc(pts[0]))} ${pointPhotos(pts)}`;
+  }
+  // Комната под ключ — фото двери и что за ней, остальные точки — фото самого места
+  function pointPhotos(pts) {
+    const room = pts.find((x) => x.kind === 'room');
+    return Places.spotPhotos(pts.map((x) => ({ p: x.p, ids: (x.items || []).map((i) => i.id) })), pointName(pts[0])) || (room ? Places.doorPhotos(room.src.key) : '');
   }
   function nearLock(p) {
     const l = (B.maps[mapId].locks || []).find((k) => LootFinder.dist(k.position, p) < 6 && Math.abs((k.position.y || 0) - (p.y || 0)) < 2.5);
@@ -1195,7 +1205,7 @@ const MapView = (() => {
       const other = floorFor(s.p) !== floorNow(); // остановка на другом этаже: бледнее и с подписью
       L.marker(pos(s.p), { zIndexOffset: 1000 - i, icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 40],
         html: `<div class="stop ${i ? '' : 'next'} ${other ? 'other' : ''}" style="--c:${pointColor(s.pts[0])}"><span>${i + 1}</span></div>${other ? `<div class="stop-fl">${esc(floorName(floorFor(s.p)))}</div>` : ''}` }) })
-        .bindPopup(() => finderPopup(s.pts), { maxWidth: 300, offset: [0, -28] }).addTo(finder.line);
+        .bindPopup(() => finderPopup(s.pts), { maxWidth: popWidth(), offset: [0, -28] }).addTo(finder.line);
     });
   }
   // новая позиция (PrtScn) — маршрут перестраивается от неё, обойдённое в него не попадает
@@ -1619,8 +1629,9 @@ function sheetBack(open) {
 }
 window.addEventListener('popstate', (e) => { if (view === 'map' && ui.map.side && SMALL() && !(e.state && (e.state.sheet || e.state.photo))) setSide(false); });
 // всплывающие окна не должны прятаться под кнопками и панелью
+const popWidth = () => (PHONE() ? 300 : SMALL() ? 520 : 340); // телефон боком: фото рядом с текстом, а не под ним
 function popupMargins() {
-  L.Popup.mergeOptions({ autoPanPaddingTopLeft: [12, PHONE() ? 70 : 112], autoPanPaddingBottomRight: [ui.map.side && !PHONE() ? 366 : 12, 20] });
+  L.Popup.mergeOptions({ maxWidth: popWidth(), autoPanPaddingTopLeft: [12, PHONE() ? 70 : SMALL() ? 58 : 112], autoPanPaddingBottomRight: [PHONE() ? 12 : ui.map.side ? 424 : 70, 20] });
 }
 function renderSide() {
   popupMargins();

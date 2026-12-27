@@ -1030,3 +1030,19 @@ button.on[data-act=poolDel] { background: var(--accent-soft); border-color: colo
 
 /* первое фото карты: ждём архив */
 .pg-s[data-wait]:not([data-wait='']):not(.ok):not(.fail)::after, .pv-stage[data-wait]:not([data-wait='']):not(.ok):not(.fail)::after { content: attr(data-wait); position: absolute; left: 0; right: 0; top: calc(50% + 26px); text-align: center; font-size: 13.5px; font-weight: 600; color: var(--text); }
+/* Фото прямо в окошке точки */
+.pg-pop { width: min(340px, calc(100vw - 74px)); margin-top: 10px; } .pg-pop .pg { margin: 0; border-radius: 11px; border-width: 1px; }
+.pg-pop .pg-s { aspect-ratio: 16 / 9; } .pg-pop .pg-s img { object-fit: cover; } .pg-pop .pg-n { font-size: 12px; }
+.pg-cap { display: flex; flex-direction: column; gap: 2px; margin-top: 7px; min-height: 36px; font-size: 13px; } .pg-cap .muted { font-size: 11.5px; } .leaflet-popup-content .pg-cap b { color: var(--text); }
+@media (max-width: 760px) {
+  .pg-pop { width: min(300px, calc(100vw - 74px)); }
+  .mapwrap.has-pop .map-empty, .mapwrap.has-pop .zoombox, .mapwrap.has-pop .near-bar { display: none; }
+}
+@media (max-height: 520px) and (min-width: 761px) and (pointer: coarse) {
+  .mapwrap.has-pop .near-bar { display: none; }
+  .leaflet-popup-content:has(.pg-pop) { position: relative; width: 500px !important; min-height: 212px; padding-right: 262px; }
+  .leaflet-popup-content .pg-pop { position: absolute; top: 14px; right: 0; width: 250px; margin: 0; } .leaflet-popup-content .loose-list, .leaflet-popup-content .fp .loose-list { min-width: 0; }
+}
+/* «Слои»: выключатель значков фото отдельно от остальных слоёв */
+.layer-photo { margin-bottom: 10px; padding: 11px 12px; border: 1px solid var(--line2); border-radius: 12px; background: rgba(255, 255, 255, .03); } .layer-photo b, .layer-photo small { display: block; } .layer-photo small { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.layer-photo input { order: 3; width: 22px; height: 22px; }
