@@ -4,6 +4,7 @@ const path = require('path');
 const { createHandler, listen } = require('../src/server');
 const { DEFAULT_SETTINGS, emptyProgress, applyOps } = require('../src/store');
 const { createTiles } = require('../src/tiles');
+const { createPhotos } = require('../src/places');
 const fx = require('./fixture');
 
 let bundle = fx.bundle();
@@ -53,6 +54,7 @@ const ctx = {
   version: process.env.VERSION || 'dev',
   state: ({ remote } = {}) => ({ squad, settings, progress, raid, status: devStatus(), logs: ['тест'], version: process.env.VERSION || 'dev', remote: remote || !!process.env.REMOTE }),
   patchProgress: (b) => { applyOps(progress, b.ops); broadcast('progress', { progress }); return { ok: true, progress }; },
+  photo: createPhotos(path.join(require('os').tmpdir(), 'rb-devcache', 'photos')),
   tile: createTiles(path.join(require('os').tmpdir(), 'rb-devcache', 'tiles')),
   patchSettings: async (b) => { Object.assign(settings, b); return { ok: true, settings }; },
   refresh: async () => {},

@@ -207,6 +207,10 @@ const CONTAINER_LOOT = require('./data/container-loot.json');
 // Что лежит за дверями под ключ (tools/update-locked-rooms.js).
 const LOCKED_ROOMS = require('./data/locked-rooms.json').keys;
 const CONTAINER_SPAWN = require('./data/container-spawn.json');
+const DANGER_ZONES = require('./data/danger-zones.json');
+const PLACES = require('./places').all();
+// ночные и «21+» версии карты — та же местность
+const baseName = (nn) => nn.replace(/^night-/, '').replace(/-21$/, '').replace(/-dark$/, '');
 // Варианты одного и того же контейнера с другим id (например, в Лабиринте) берут список у обычного.
 function containerLoot(containers, indexOf) {
   const byKind = {};
@@ -336,10 +340,11 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
         locs: (b.spawnLocations || []).map((l) => ({ name: l.name, chance: l.chance, pos: (l.positions || [])[0] || null })),
         escorts: (b.escorts || []).map((e) => ({ mob: e.mob, amount: e.amount })),
       })),
-      extracts: (m.extracts || []).map((e) => pick(e, ['name', 'faction', 'position', 'outline', 'top', 'bottom', 'cond'])),
-      transits: (m.transits || []).map((e) => ({ name: e.description, to: e.map, position: e.position, top: e.top, bottom: e.bottom })),
+      extracts: (m.extracts || []).map((e) => pick(e, ['id', 'name', 'faction', 'position', 'outline', 'top', 'bottom', 'cond'])),
+      transits: (m.transits || []).map((e) => ({ id: e.id, name: e.description, to: e.map, position: e.position, top: e.top, bottom: e.bottom })),
       locks: (m.locks || []).filter((l) => l.key).map((l) => ({ key: l.key, type: l.lockType, position: l.position, power: l.needsPower })),
       rooms: roomsOf(m),
+      zones: DANGER_ZONES[baseName(m.normalizedName)] || [],
       hazards: (m.hazards || []).map((h) => pick(h, ['hazardType', 'name', 'position', 'outline', 'top', 'bottom'])),
       spawns: (m.spawns || []).filter((s) => (s.categories || []).includes('player'))
         .map((s) => ({ position: s.position, sides: s.sides })),
@@ -376,7 +381,7 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
 
   const flea = items.fleaMarket || {};
   return {
-    traders: outTraders, items: outItems, tasks: outTasks, questItems, mobs, maps: outMaps, containerNames, containerKinds, contLoot, lootIds, stations,
+    traders: outTraders, items: outItems, tasks: outTasks, questItems, mobs, maps: outMaps, containerNames, containerKinds, contLoot, lootIds, stations, places: PLACES,
     flea: { minLevel: flea.minPlayerLevel, fee: [flea.sellOfferFeeRate, flea.sellRequirementFeeRate] },
     collectorTask: '5c51aac186f77432ea65c552',
     goons: (maps.goonReports || []).slice(0, 10).map((g) => ({ map: g.map && (g.map.id || g.map), t: Number(g.timestamp) || Date.parse(g.timestamp) || null })),

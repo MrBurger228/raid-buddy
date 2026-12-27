@@ -206,10 +206,10 @@ const MapView = (() => {
   const LAYERS = [
     ['pmc', 'Выходы ЧВК без условий', '#7fc06b', true, 'main'], ['pmcif', 'Выходы ЧВК с условием', '#ff9b3d', true, 'main'],
     ['scav', 'Выходы Дикого', '#e3c94f', true, 'main'], ['shared', 'Общие / совместные', '#b58be0', true, 'main'],
-    ['rooms', 'Почти всегда есть лут (под ключ)', '#8be05a', true, 'main'],
+    ['rooms', 'Почти всегда есть лут (под ключ)', '#8be05a', true, 'main'], ['places', 'Места с фото', '#ffe08a', true, 'main'],
     ['transits', 'Переходы на другие карты', '#5fd0d6', true, 'main'], ['quests', 'Цели квестов', '#ff8c3a', true, 'main'],
     ['squad', 'Отряд и его метки', '#ff7ab6', true, 'main'], ['custom', 'Мои метки', '#4fb3ff', true, 'main'], ['trail', 'Мой путь', '#ffd75e', true, 'main'], ['labels', 'Названия мест', '#ffffff', true, 'main'],
-    ['bosses', 'Боссы', '#e0534a', true, 'danger'], ['hazards', 'Опасные зоны', '#d9433a', true, 'danger'], ['snipers', 'Снайперы-Дикие', '#d36bd3', false, 'danger'],
+    ['bosses', 'Боссы', '#e0534a', true, 'danger'], ['hazards', 'Опасные зоны', '#d9433a', true, 'danger'], ['hazbox', 'Опасные зоны: грубые границы из данных игры', '#b0584f', false, 'danger'], ['snipers', 'Снайперы-Дикие', '#d36bd3', false, 'danger'],
     ['stationary', 'Станковые пулемёты', '#9a9a9a', false, 'danger'], ['spawns', 'Спавны игроков', '#eeeeee', false, 'danger'],
     ['keys', 'Запертые двери (ключи)', '#c9c9c9', false, 'doors'], ['switches', 'Рубильники и кнопки', '#f2a541', false, 'doors'],
     ['l_valuables', 'Ценности', '#f0c75e', false, 'loot'], ['l_tech', 'Техника и электроника', '#6fc3ff', false, 'loot'], ['l_keys', 'Ключи и карты доступа', '#e7e2c4', false, 'loot'],
@@ -220,7 +220,7 @@ const MapView = (() => {
   ];
   const SECTIONS = [['main', 'Основное'], ['danger', 'Опасности'], ['doors', 'Двери и рубильники'], ['loot', 'Лут на полу (где может лежать)'], ['cont', 'Контейнеры']];
   const ALWAYS = ['quests', 'custom', 'trail', 'labels'];
-  const LAYER_IC = { squad: 'users', rooms: 'gem', pmc: 'door-open', pmcif: 'key-round', scav: 'door-open', shared: 'door-open', transits: 'arrow-left-right', quests: 'target', bosses: 'skull',
+  const LAYER_IC = { places: 'camera', hazbox: 'triangle-alert', squad: 'users', rooms: 'gem', pmc: 'door-open', pmcif: 'key-round', scav: 'door-open', shared: 'door-open', transits: 'arrow-left-right', quests: 'target', bosses: 'skull',
     keys: 'key-round', hazards: 'triangle-alert', labels: 'info', custom: 'star', trail: 'footprints', spawns: 'user', stationary: 'crosshair',
     snipers: 'crosshair', switches: 'zap', l_valuables: 'gem', l_tech: 'cpu', l_keys: 'key-round', l_meds: 'pill', l_bpdocs: 'file-text',
     l_weapons: 'swords', l_ammo: 'ammo', l_gear: 'shield', l_food: 'utensils', l_flyer: 'image', l_other: 'package' };
@@ -682,9 +682,9 @@ const MapView = (() => {
     localStorage.setItem('rb_layers', JSON.stringify(st));
     renderLayerList(); renderFloors();
   }
-  function addOutline(group, outline, color, popup) {
+  function addOutline(group, outline, color, popup, style) {
     if (!outline || outline.length < 3) return;
-    const poly = L.polygon(outline.map(pos), { color, weight: 1.5, fillOpacity: 0.12, interactive: !!popup });
+    const poly = L.polygon(outline.map(pos), { color, weight: 1.5, fillOpacity: 0.12, interactive: !!popup, ...style });
     if (popup) poly.bindPopup(popup);
     poly.addTo(groups[group]);
   }
@@ -767,7 +767,7 @@ const MapView = (() => {
       if (taskStatus(t.id) !== 'active' || isDeferred(t.id)) continue;
       for (const o of t.objectives) {
         if (objComplete(o)) continue;
-        const popup = `<b>${esc(t.name)}</b><br>${ic(OBJ_ICON[o.type] || 'circle', 'sm')} ${esc(o.description)}<br><span class="muted">${esc(trader(t.trader).name)}</span>`;
+        const popup = `<b>${esc(t.name)}</b><br>${ic(OBJ_ICON[o.type] || 'circle', 'sm')} ${esc(o.description)}<br><span class="muted">${esc(trader(t.trader).name)}</span><br>${Places.popupBtn('q:' + t.id, 'quest')}`;
         for (const z of o.zones || []) {
           if (!ids.includes(z.map) || !z.position) continue;
           addMarker('quests', { ...z.position, y: z.position.y }, '#ff8c3a', popup, { size: 22, text: 'target', label: t.name, search: t.name + ' ' + (o.description || '') });
@@ -790,12 +790,12 @@ const MapView = (() => {
     roomDone.clear();
     if (map) { map.remove(); map = null; }
     groups = {}; markersMeta = []; dots = []; labels = []; lootPerFloor = {}; rooms = null; playerMarker = null; schema = null; baseTiles = null; floorTiles = null;
-    counts = {}; sidx = []; ruler = null; finder = null;
+    counts = {}; sidx = []; ruler = null; finder = null; pinLayer = null;
     const ctypes = {};
     for (const c of (m && m.containers) || []) ctypes[c.c] = (ctypes[c.c] || 0) + 1;
     contLayers = Object.keys(ctypes).map((cid) => { const nm = B.containerNames[cid] || 'Контейнер'; return ['c_' + cid, nm, contLook(cid)[1], false, 'cont']; })
       .sort((a, b) => ctypes[b[0].slice(2)] - ctypes[a[0].slice(2)]);
-    if (!cfg) { host.innerHTML = '<div class="empty">' + ic('map') + '<div>Для этой карты нет интерактивной схемы.</div></div>'; return; }
+    if (!cfg) { host.innerHTML = '<div class="empty">' + ic('map') + '<div>Для этой карты нет интерактивной схемы.</div></div>'; Places.reset(id); return; }
     const maxZoom = Math.max(7, cfg.maxZoom || 6);
     map = L.map(host, {
       crs: makeCRS(cfg), zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 80, wheelDebounceTime: 15, attributionControl: false,
@@ -834,15 +834,12 @@ const MapView = (() => {
     for (const e of m.extracts) {
       const unknown = !!(e.cond && e.cond.unknown), g = exitGroup(e), who = { pmc: 'ЧВК', pmcif: 'ЧВК', scav: 'Дикий', shared: 'общий для ЧВК и Дикого' }[g];
       const at = e.cond && e.cond.outside ? { x: e.position.x, z: e.position.z } : e.position; // без высоты метка видна на всех этажах
-      addMarker(g, at, layerColor(g), () => exitPopup(e, who) + pinBtn(e.position, e.name, 'door-open'), { size: 24, text: e.cond ? e.cond.ic : 'door-open', tag: e.cond && !(unknown && near(e, 40)) ? e.cond.s : '', label: e.name,
+      addMarker(g, at, layerColor(g), () => exitPopup(e, who) + '<br>' + Places.exitBlock(e.id) + pinBtn(e.position, e.name, 'door-open'), { size: 24, text: e.cond ? e.cond.ic : 'door-open', tag: e.cond && !(unknown && near(e, 40)) ? e.cond.s : '', label: e.name,
         z: g === 'scav' || unknown ? 0 : e.cond ? 500 : 600, dx: (g === 'scav' || unknown) && near(e, 15) ? 18 : 0,
         search: `${e.name} выход ${g === 'scav' ? '' : e.cond ? 'с условием ' + e.cond.s : 'без условий'}` });
     }
-    for (const t of m.transits) addMarker('transits', t.position, '#5fd0d6', `<b>${esc(t.name)}</b><br>Переход на: ${esc(mapName(t.to))}`, { size: 24, text: 'arrow-left-right', label: t.name });
-    for (const h of m.hazards) {
-      if (h.position) addMarker('hazards', h.position, '#d9433a', `<b>${esc(h.name || h.hazardType)}</b>`, { size: 18, text: 'triangle-alert', search: (h.name || h.hazardType || '') + ' опасн' });
-      addOutline('hazards', h.outline, '#d9433a');
-    }
+    for (const t of m.transits) addMarker('transits', t.position, '#5fd0d6', () => `<b>${esc(t.name)}</b><br>Переход на: ${esc(mapName(t.to))}<br>${Places.exitBlock(t.id)}`, { size: 24, text: 'arrow-left-right', label: t.name });
+    drawHazards(m, useSat || !cfg.svgPath);
     for (const b of m.bosses) {
       const mob = B.mobs[b.mob];
       for (const l of b.locs) {
@@ -863,7 +860,7 @@ const MapView = (() => {
     const roomAt = (l) => m.rooms.find((r) => r.key === l.key && LootFinder.dist(r.position, l.position) < 15);
     for (const l of m.locks) {
       const it = item(l.key), r = roomAt(l);
-      dotOn('keys', l.position, colorOf.keys, () => `<b>${esc(it.n)}</b><br>${iconImg(it, 'icon sm')} ${rub(fleaPrice(it))}${l.power ? '<br>' + ic('zap', 'sm') + ' нужно электричество' : ''}${r ? roomInside(r) : ''}${pinBtn(l.position, it.n, 'key-round')}`, 20, it.n + ' ' + (it.s || ''), it.n);
+      dotOn('keys', l.position, colorOf.keys, () => `<b>${esc(it.n)}</b><br>${iconImg(it, 'icon sm')} ${rub(fleaPrice(it))}${l.power ? '<br>' + ic('zap', 'sm') + ' нужно электричество' : ''}${r ? roomInside(r) : ''}<br>${Places.popupBtn('k:' + l.key, 'door')}${pinBtn(l.position, it.n, 'key-round')}`, 20, it.n + ' ' + (it.s || ''), it.n);
     }
     for (const r of m.rooms) {
       if (!r.sure.length) continue;
@@ -900,13 +897,15 @@ const MapView = (() => {
     questMarkers();
     drawCustom();
     drawSquad();
+    drawPlaces();
 
     map.on('mousemove', (e) => { const c = $('#coords'); if (c) c.textContent = `x ${e.latlng.lng.toFixed(0)}  z ${e.latlng.lat.toFixed(0)}`; });
     map.on('contextmenu', (e) => addCustomPrompt(e.latlng));
     map.on('click', (e) => { if (ruler) rulerAdd(e.latlng); });
     map.on('dragstart', () => { ui.map.follow = false; renderFollowBtn(); });
     map.on('moveend', () => { ui.map.views[id] = { c: map.getCenter(), z: map.getZoom() }; });
-    map.on('zoomend', () => { if (finder) finderDraw(); });
+    let ps = placeSize();
+    map.on('zoomend', () => { if (finder) finderDraw(); if (ps !== placeSize()) { ps = placeSize(); drawPlaces(); } });
     if (L.Browser.mobile) map.on('click', () => { if (!ruler && ui.map.side) setSide(false); }); // тап по карте убирает панель
     const f = ui.map.focus && mapGroup(id).includes(ui.map.focus.mapId) ? ui.map.focus : null;
     if (f) { ui.map.focus = null; ui.map.follow = false; renderFollowBtn(); }
@@ -921,7 +920,90 @@ const MapView = (() => {
     renderLayerList();
     setFloor(floorNow());
     finderRefresh();
+    Places.reset(id);
   }
+
+  // ---- опасные зоны ----
+  // На нарисованных схемах зоны обведены точно, а в данных игры это грубые прямоугольники: на Лесу они накрывают весь двор депо.
+  // Где есть точный контур, рисуем его. Прямоугольник, у которого нет пары, остаётся как был.
+  const inPoly = (o, x, z) => { let hit = false; for (let i = 0, j = o.length - 1; i < o.length; j = i++) if ((o[i][1] > z) !== (o[j][1] > z) && x < (o[j][0] - o[i][0]) * (z - o[i][1]) / (o[j][1] - o[i][1]) + o[i][0]) hit = !hit; return hit; };
+  function drawHazards(m, noSchema) {
+    const zones = m.zones || []; // в копии данных на телефоне от прошлой версии контуров ещё нет
+    const ZONE = { minefield: 'Минное поле', sniper: 'Снайперы', danger: 'Опасная зона' };
+    const paired = (h) => { // точный контур проходит по этому прямоугольнику: значит, остальная его часть на схеме безопасна
+      if (!zones.length || !h.outline || h.outline.length < 4) return false;
+      const [a, b, , d] = h.outline;
+      for (let i = 0.5; i < 10; i++) for (let j = 0.5; j < 10; j++) { const x = a.x + (b.x - a.x) * i / 10 + (d.x - a.x) * j / 10, z = a.z + (b.z - a.z) * i / 10 + (d.z - a.z) * j / 10; if (zones.some((q) => inPoly(q.o, x, z))) return true; }
+      return false;
+    };
+    for (const z of zones) {
+      const popup = `<b>${ZONE[z.t]}</b><div class="small">Не заходите сюда.</div><div class="muted small">Контур со схемы карты. Границы в данных игры грубее и местами шире, их можно включить в «Слоях».</div>`;
+      // на схеме зона уже нарисована — добавляем только подсказку по нажатию
+      addOutline('hazards', z.o.map(([x, zz]) => ({ x, z: zz })), '#d9433a', popup, noSchema ? { fillOpacity: 0.22 } : { opacity: 0, fillOpacity: 0 });
+      addMarker('hazards', middle(z.o), '#d9433a', popup, { size: 18, text: 'triangle-alert', search: ZONE[z.t] + ' опасн', label: ZONE[z.t] });
+    }
+    for (const h of m.hazards) {
+      const name = `<b>${esc(h.name || h.hazardType)}</b>`;
+      if (paired(h)) { addOutline('hazbox', h.outline, '#b0584f', name + '<div class="muted small">Прямоугольник из данных игры. Точный контур — в слое «Опасные зоны».</div>', { dashArray: '5 5', fillOpacity: 0.05 }); counts.hazbox = (counts.hazbox || 0) + 1; continue; }
+      if (h.position) addMarker('hazards', h.position, '#d9433a', name, { size: 18, text: 'triangle-alert', search: (h.name || h.hazardType || '') + ' опасн' });
+      addOutline('hazards', h.outline, '#d9433a');
+    }
+  }
+  // Точка внутри контура подальше от краёв: у изогнутой зоны середина может оказаться снаружи
+  function middle(o) {
+    const xs = o.map((p) => p[0]), zs = o.map((p) => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+    let best = { x: xs[0], z: zs[0] }, far = -1;
+    for (let i = 0.5; i < 14; i++) for (let j = 0.5; j < 14; j++) {
+      const x = x0 + (x1 - x0) * i / 14, z = z0 + (z1 - z0) * j / 14;
+      if (!inPoly(o, x, z)) continue;
+      const d = Math.min(...o.map((p) => Math.hypot(p[0] - x, p[1] - z)));
+      if (d > far) { far = d; best = { x, z }; }
+    }
+    return best;
+  }
+
+  // ---- места с фото ----
+  let pinLayer = null;
+  const placeSize = () => (map.getZoom() < (cfg.minZoom || 1) + 1.5 ? 17 : 25); // издалека значки мельче, чтобы не закрывали карту
+  function drawPlaces() {
+    if (!map || !groups.places) return;
+    groups.places.clearLayers();
+    sidx = sidx.filter((e) => e.g !== 'places');
+    const list = Places.marks(mapId), color = layerColor('places'), size = placeSize();
+    counts.places = list.length;
+    for (const g of list) {
+      const d = iconDot(g.p, sprite(g.ic, color, size, true, g.n > 1 && size > 20 ? g.n : 0), size, false);
+      d.options.bubblingMouseEvents = false; // иначе касание карты сразу закроет панель
+      d.on('click', () => Places.openGroup(g.i)).bindTooltip(esc(g.label), { direction: 'top', offset: [0, -10] }).addTo(groups.places);
+    }
+    for (const e of Places.searchList(mapId)) sidx.push({ txt: e.txt.toLowerCase(), label: e.label, g: 'places', p: e.p, ref: { openPopup: e.open } });
+  }
+  // Номера мест открытой карточки; at — место, которое сейчас на фото
+  function placePins(list, at, follow) {
+    if (pinLayer) { pinLayer.remove(); pinLayer = null; }
+    pinPts = list ? list.map((x) => x.p) : [];
+    if (!map || !list || !list.length) return;
+    pinLayer = L.layerGroup().addTo(map);
+    const near = (p) => !!at && Math.hypot(p.x - at[0], p.z - at[2]) < 0.5 && Math.abs((p.y || 0) - at[1]) < 0.5;
+    for (const { p, n, i } of list) {
+      const on = near(p), other = p.y !== undefined && hasFloors() && floorFor(p) !== floorNow();
+      L.marker(pos(p), { zIndexOffset: on ? 3000 : 2000, icon: L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 13], html: `<div class="pl-pin ${on ? 'on' : ''} ${other ? 'other' : ''}">${n || ic('lock')}</div>` }) }).on('click', () => Places.pinClick(i)).addTo(pinLayer);
+    }
+    if (!at || !follow) return;
+    // точка должна быть видна и не прятаться под панелью
+    const q = map.latLngToContainerPoint(L.latLng(at[2], at[0])), s = map.getSize(), right = ui.map.side ? 370 : 40;
+    if (q.x < 40 || q.y < 70 || q.x > s.x - right || q.y > s.y - 40) { ui.map.follow = false; renderFollowBtn(); map.panBy([q.x - (s.x - right) / 2, q.y - s.y / 2]); }
+  }
+
+  // Приблизить карту так, чтобы номера мест не сливались; only — места одного здания, если открыли его метку
+  let pinPts = [];
+  function pinsFit(only) {
+    const list = only && only.length ? only : pinPts;
+    if (!map || !list.length) return;
+    ui.map.follow = false; renderFollowBtn();
+    map.fitBounds(L.latLngBounds(list.map(pos)), { paddingTopLeft: [60, 130], paddingBottomRight: [ui.map.side ? 400 : 60, 60], maxZoom: Math.max(map.getZoom(), (cfg.minZoom || 1) + 3) });
+  }
+
   // Комната под ключ: что внутри, по описанию на вики
   const roomName = (r) => { const n = /от комнаты (.+)/.exec(item(r.key).n); return n ? 'Комната ' + n[1] : `За дверью «${item(r.key).s}»`; };
   function roomTag(r) {
@@ -1196,6 +1278,7 @@ const MapView = (() => {
   }
 
   return {
+    pinBtn, drawPlaces, pins: placePins, pinsFit, closePopup: () => map && map.closePopup(),
     LAYERS, LAYER_IC, build, finderRefresh, routeRefresh, routeFit, routeStart, lootDone, chanceTag, pointName, pointIc, pointColor, pointChance, pinToggle, lastPos, finder: () => finder, showPoint: (p) => map && showPoint(p), search, goto, rulerToggle, setAll, renderLayerList, rulerOn: () => !!ruler, zoom: (d) => map && (d > 0 ? map.zoomIn() : map.zoomOut()), drawPlayer, toggleLayer, layersState, setFloor, floorList, floorNow, floorCounts,
     floorOf: (p) => (hasFloors() ? { f: floorFor(p), name: floorName(floorFor(p)) } : null),
     floorName: (f) => floorName(f),
@@ -1216,7 +1299,7 @@ const NAV = [
   ['overview', 'compass', 'Обзор', 'Рейд'], ['map', 'map', 'Карта'], ['squad', 'users', 'Отряд'], ['quests', 'scroll-text', 'Квесты'], ['keys', 'key-round', 'Ключи для квестов'], ['traders', 'store', 'Торговцы'],
   ['items', 'coins', 'Цены', 'Лут'], ['tiers', 'medal', 'Тир-лист лута'], ['needed', 'backpack', 'Нужно найти'], ['hideout', 'house', 'Убежище'], ['kappa', 'trophy', 'Каппа'],
   ['guide', 'graduation-cap', 'Гид новичка', 'Справка'], ['bosses', 'skull', 'Боссы'], ['ammo', 'crosshair', 'Патроны'], ['builder', 'wrench', 'Сборка оружия'],
-  ['settings', 'settings', 'Настройки', ''],
+  ['settings', 'settings', 'Настройки', ''], ['sources', 'book-open', 'Источники'],
 ];
 // Заголовок и пояснение для каждой страницы — чтобы новичку было понятно, что это и зачем.
 const PAGES = {
@@ -1234,6 +1317,7 @@ const PAGES = {
   guide: ['graduation-cap', 'Гид новичка', 'Коротко о главном в Таркове и о том, как Raid Buddy помогает в каждом рейде.'],
   bosses: ['skull', 'Боссы', 'Кто где появляется, с каким шансом, и чем опасен. Если видите босса — лучше обойти, если вы только начинаете.'],
   ammo: ['crosshair', 'Патроны', 'Пробитие и урон патронов. Цифры 1–6 — шанс пробить броню этого класса: зелёный — пробивает уверенно, красный — почти никогда.'],
+  sources: ['book-open', 'Источники', 'Откуда взяты карты, фото и точки, кто их сделал, что подтверждено и чего пока не хватает.'],
   settings: ['settings', 'Настройки', 'Папки игры, горячие клавиши, телефон и обновления.'],
 };
 const pageHead = (k) => { const p = PAGES[k]; return p ? `<div class="page-head"><div class="hicon">${ic(p[0], 'lg')}</div><div><h1>${p[1]}</h1><p>${p[2]}</p></div></div>` : ''; };
@@ -1421,7 +1505,7 @@ function viewOverview() {
 const PHONE = () => window.innerWidth <= 760;
 function mapTabs() {
   const n = lootIds().length;
-  return [['loot', 'package-search', 'Лут', n], ['layers', 'layers', 'Слои', 0], ['tasks', 'list-checks', 'Задачи', 0]]
+  return [['loot', 'package-search', 'Лут', n], ['places', 'camera', 'Фото', 0], ['layers', 'layers', 'Слои', 0], ['tasks', 'list-checks', 'Задачи', 0]]
     .map(([k, i, name, c]) => `<button data-act="sideTab" data-v="${k}" class="${ui.map.tab === k ? 'on' : ''}">${ic(i, 'sm')} ${name}${c ? ` <b class="cnt">${c}</b>` : ''}</button>`).join('');
 }
 function viewMap() {
@@ -1434,6 +1518,7 @@ function viewMap() {
       <select id="mapSel" title="Карта">${maps.map((m) => `<option value="${m.id}" ${m.id === cur ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>
       <button data-act="openSide" data-v="loot" id="lootBtn" title="Найти на карте нужные предметы">${ic('package-search', 'sm')} <span class="t2">Поиск лута</span><span class="only-m">Лут</span></button>
       <button data-act="routeQuick" id="routeBtn" title="Построить или убрать маршрут по луту">${ic('route', 'sm')} <span>Маршрут</span></button>
+      <button data-act="openSide" data-v="places" id="placesBtn" title="Где лежат ключи и документы, какие двери они открывают — с фото">${ic('camera', 'sm')} <span class="t2">Места с фото</span><span class="only-m">Фото</span></button>
       <button data-act="openSide" data-v="layers" id="layersBtn" title="Что показывать на карте">${ic('layers', 'sm')} <span>Слои</span></button>
       <button data-act="centre" id="followBtn" class="${ui.map.follow ? 'on' : ''}" title="Держать карту на вашей позиции">${ic('locate-fixed', 'sm')} <span class="t2">За мной</span></button>
       <button data-act="ruler" id="rulerBtn" title="Линейка: кликайте по карте, чтобы измерить расстояние в метрах">${ic('ruler', 'sm')} <span class="t2">Линейка</span></button>
@@ -1449,6 +1534,7 @@ function viewMap() {
       <div class="ms-head"><div class="tabs" id="sideTabs">${mapTabs()}</div><button class="icon-btn" data-act="toggleSide" title="Свернуть панель">${ic('x')}</button></div>
       <div class="ms-body" id="sideBody">
         <div data-pane="loot" id="lootPane"></div>
+        <div data-pane="places" id="placesPane"></div>
         <div data-pane="layers">
           <div><label class="search" style="display:block">${ic('search', 'sm')}<input id="mapSearch" placeholder="Выход, ключ, место, контейнер…" value="${esc(ui.map.q)}" style="width:100%"></label><div id="mapSearchRes" class="msr"></div></div>
           <div id="layerList" style="margin-top:12px"></div>
@@ -1481,6 +1567,7 @@ function renderSide() {
   const on = (id, v) => { const b = $(id); if (b) b.classList.toggle('on', v); };
   on('#lootBtn', lootOn());
   on('#layersBtn', ui.map.side && ui.map.tab === 'layers');
+  on('#placesBtn', ui.map.side && ui.map.tab === 'places');
 }
 // Телефон: панель закрывается ещё и смахиванием вниз за верхний край.
 function sheetSwipe() {
@@ -2487,7 +2574,7 @@ function render() {
   const v = $('#view');
   v.classList.toggle('full', view === 'map');
   const fn = { overview: viewOverview, map: viewMap, quests: viewQuests, items: viewItems, needed: viewNeeded, hideout: viewHideout,
-    kappa: viewKappa, bosses: viewBosses, ammo: viewAmmo, settings: viewSettings, guide: viewGuide, keys: viewKeys, tiers: viewTiers, traders: viewTraders, squad: viewSquad, builder: viewBuilder }[view] || viewOverview;
+    kappa: viewKappa, bosses: viewBosses, ammo: viewAmmo, settings: viewSettings, guide: viewGuide, keys: viewKeys, tiers: viewTiers, traders: viewTraders, squad: viewSquad, builder: viewBuilder, sources: Places.viewSources }[view] || viewOverview;
   const switched = render.last !== view;
   render.last = view;
   const scroll = switched ? 0 : v.scrollTop;
@@ -2669,6 +2756,7 @@ document.addEventListener('click', (e) => {
   };
   if (A[act]) { if (act !== 'oCheck') e.preventDefault(); A[act](); return; }
   if (act.startsWith('bd') && builderAct(act, el)) e.preventDefault();
+  if (/^p[lv][A-Z]/.test(act) && Places.act(act, el)) e.preventDefault();
 });
 function findObj(id) { for (const t of Object.values(B.tasks)) for (const o of t.objectives) if (o.id === id) return o; return { id, count: 1 }; }
 
