@@ -54,6 +54,13 @@ assert.deepStrictEqual([zoneDist(box, [60, -60], [0, 0, 0]), zoneDist(box, [30, 
   assert.strictEqual(asked.length, 1, 'одно фото качаем один раз');
   assert.strictEqual(await photo('../../secret'), null, 'чужие имена не принимаются');
   assert.strictEqual(await photo('https://evil.com/x.png'), null);
+  const n0 = asked.length;
+  answer = () => new Response('<title>Just a moment...</title>', { status: 403 });
+  const strict = createPhotos(dir, { get, maps });
+  await assert.rejects(strict('bad.png'), { code: 'photo-blocked' });
+  await assert.rejects(strict('bad.png'), { code: 'photo-blocked' });
+  assert.strictEqual(asked.length, n0 + 1, 'после отказа сервер картинок больше не беспокоим');
+  assert((await strict('A b.png')).equals(webp), 'сохранённое фото видно и после отказа');
   answer = () => new Response('<html>');
   await assert.rejects(photo('bad.png'));
   photo = createPhotos(dir, { get: async () => { throw new Error('нет сети'); }, maps });
