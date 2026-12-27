@@ -991,6 +991,8 @@ const MapView = (() => {
   // ---- места с фото ----
   let pinLayer = null;
   const placeSize = () => (map.getZoom() < (cfg.minZoom || 1) + 1.5 ? (LITE ? 20 : 17) : LITE ? 32 : 25); // издалека значки мельче, чтобы не закрывали карту
+  // Значок здания лежит под точками: иначе он накрывает точку ключа, и нажатие открывает список вместо фото
+  const placesBack = () => groups.places.eachLayer((d) => { if (d._map) d.bringToBack(); });
   function drawPlaces() {
     if (!map || !groups.places) return;
     groups.places.clearLayers();
@@ -1002,6 +1004,7 @@ const MapView = (() => {
       d.options.bubblingMouseEvents = false; // иначе касание карты сразу закроет панель
       d.on('click', () => Places.openGroup(g.i)).bindTooltip(esc(g.label), { direction: 'top', offset: [0, -10] }).addTo(groups.places);
     }
+    placesBack();
     for (const e of Places.searchList(mapId)) sidx.push({ txt: e.txt.toLowerCase(), label: e.label, g: 'places', p: e.p, ref: { openPopup: e.open } });
     Places.renderNear();
   }
@@ -1107,7 +1110,7 @@ const MapView = (() => {
   const hiddenByFinder = (k) => lootOn() && searchIds().length > 0 && (k.startsWith('l_') || k.startsWith('c_') || k === 'spawns');
   function showGroup(k, on) {
     if (!map || !groups[k]) return;
-    if (on && !hiddenByFinder(k)) { if (!map.hasLayer(groups[k])) { groups[k].addTo(map); refreshFloorFade(); } } else groups[k].remove();
+    if (on && !hiddenByFinder(k)) { if (!map.hasLayer(groups[k])) { groups[k].addTo(map); refreshFloorFade(); if (k === 'places') placesBack(); } } else groups[k].remove();
   }
   function finderRefresh() {
     if (!map) return;
