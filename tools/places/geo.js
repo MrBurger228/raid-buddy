@@ -21,38 +21,191 @@ function affine(pairs) {
   const X = fit(0), Z = fit(1);
   return X && Z ? (a) => [X[0] * a[0] + X[1] * a[1] + X[2], Z[0] * a[0] + Z[1] * a[1] + Z[2]] : null;
 }
-/* pairs: { a: точка на карте вики, g: [x, z] в игре } для дверей, которые есть в обоих источниках.
-   На карте вики верхние этажи нарисованы отдельными врезками в стороне от здания. Поэтому сначала находим общий
-   перевод (его поддерживает больше всего дверей), а для врезок — сдвиг, если его подтверждают хотя бы две двери. */
-function fitMap(pairs, tol = 3) {
-  let best = [], seed = 7;
+// Подобие (сдвиг, поворот, масштаб) по двум точкам
+function similar(p, q) {
+  const ax = q.a[0] - p.a[0], ay = q.a[1] - p.a[1], gx = q.g[0] - p.g[0], gy = q.g[1] - p.g[1], n = ax * ax + ay * ay;
+  if (n < 1e-12) return null;
+  const c = (ax * gx + ay * gy) / n, s = (ax * gy - ay * gx) / n;
+  return { k: Math.hypot(c, s), rot: Math.atan2(s, c), to: (a) => { const x = a[0] - p.a[0], y = a[1] - p.a[1]; return [c * x - s * y + p.g[0], s * x + c * y + p.g[1]]; } };
+}
+// Поворот и масштаб перевода; null — если он растягивает или перекашивает карту
+function shape(to) {
+  const o = to([0, 0]), x = to([1000, 0]), y = to([0, 1000]), kx = dist(o, x), ky = dist(o, y);
+  const sin = ((x[0] - o[0]) * (y[1] - o[1]) - (x[1] - o[1]) * (y[0] - o[0])) / (kx * ky);
+  return Math.max(kx, ky) / Math.min(kx, ky) > 1.15 || Math.abs(sin) < 0.98 ? null : { k: kx / 1000, rot: Math.atan2(x[1] - o[1], x[0] - o[0]) };
+}
+const turn = (a, b) => { const d = Math.abs(a - b) % (2 * Math.PI); return Math.min(d, 2 * Math.PI - d); };
+// Пары «ближайший к ближайшему» для наборов, где известен предмет, но не известно, какая отметка к какой точке относится
+function nearest(sets, to, tol) {
+  const out = [];
+  for (const s of sets) {
+    const c = [], A = new Set(), B = new Set();
+    s.a.forEach((a, i) => { const q = to(a); s.g.forEach((g, j) => { const e = dist(q, g); if (e < tol) c.push([e, i, j]); }); });
+    for (const [, i, j] of c.sort((x, y) => x[0] - y[0])) if (!A.has(i) && !B.has(j)) { A.add(i); B.add(j); out.push({ a: s.a[i], g: s.g[j] }); }
+  }
+  return out;
+}
+// Честная проверка: каждую пару предсказываем по остальным, без неё самой
+const errorsOf = (list) => list.map((p) => { const t = affine(list.filter((x) => x !== p)); return t ? dist(t(p.a), p.g) : Infinity; });
+const without = (sets, list) => sets.map((s) => ({ a: s.a.filter((a) => !list.some((p) => p.a === a)), g: s.g.filter((g) => !list.some((p) => p.g === g)) }));
+
+/* doors, exits: { a: точка на карте вики, g: [x, z] в игре, y: высота, key: чей ключ } — двери и выходы, которые есть в обоих источниках;
+   sets: { a: [точки вики], g: [точки игры] } — одинаковые документы, у которых пары неизвестны.
+   На карте вики верхние этажи нарисованы отдельными врезками в стороне от здания, иногда в другом масштабе. Сначала находим
+   общий перевод: его подсказывают двери и выходы, а проверяют двери и документы (выходы — большие зоны, для точности не годятся).
+   Потом ищем врезки. */
+function fitMap(doors, exits = [], sets = [], tol = 3) {
+  const all = [...doors, ...exits], tries = [];
+  let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 4000 && pairs.length >= 3; i++) {
-    const c = [0, 0, 0].map(() => pairs[Math.floor(rnd() * pairs.length)]);
+  for (let i = 0; i < 6000 && all.length >= 3; i++) {
+    const c = [0, 0, 0].map(() => all[Math.floor(rnd() * all.length)]);
     if (new Set(c).size < 3) continue;
-    const t = affine(c); if (!t) continue;
-    const inl = pairs.filter((p) => dist(t(p.a), p.g) < tol);
-    if (inl.length > best.length) best = inl;
+    const to = affine(c);
+    if (to && shape(to)) tries.push([doors.filter((p) => dist(to(p.a), p.g) < 4).length + exits.filter((p) => dist(to(p.a), p.g) < 15).length, to]);
+  }
+  let best = [], to = null;
+  for (const [, first] of tries.sort((a, b) => b[0] - a[0]).slice(0, 200)) {
+    let t = first, inl = [];
+    for (const r of [12, 8, 5, 4, tol, tol, tol]) {
+      inl = [...doors.filter((p) => dist(t(p.a), p.g) < r), ...(r > 5 ? exits.filter((p) => dist(t(p.a), p.g) < 15) : []), ...nearest(sets, t, r)];
+      const next = inl.length >= 4 && affine(inl);
+      if (!next) { inl = []; break; }
+      t = next;
+    }
+    if (inl.length > best.length && shape(t)) { best = inl; to = t; }
   }
   if (best.length < 5) return null;
-  let to = null;
-  for (let i = 0; i < 4; i++) { to = affine(best); best = pairs.filter((p) => dist(to(p.a), p.g) < tol); }
-  // честная проверка: каждую дверь предсказываем по остальным, без неё самой
-  const errors = best.map((p) => dist(affine(best.filter((x) => x !== p))(p.a), p.g));
-  const off = pairs.filter((p) => !best.includes(p)).map((p) => { const q = to(p.a); return { p, d: [p.g[0] - q[0], p.g[1] - q[1]] }; });
-  const insets = [];
-  for (const o of off) {
-    const mates = off.filter((x) => x !== o && dist(x.d, o.d) < tol && dist(x.p.a, o.p.a) < 900);
-    insets.push({ a: o.p.a, d: o.d, key: o.p.key, sure: mates.some((x) => x.p.key !== o.p.key) });
+  const main = shape(to), errors = errorsOf(best), px = 1 / main.k; // px — сколько единиц карты вики в метре
+
+  // Врезки, где много документов и дверей: свой перевод, если на место встают хотя бы 7 точек
+  let D = doors.filter((p) => !best.includes(p)), S = without(sets, best);
+  const regions = [];
+  for (let n = 0; n < 8; n++) {
+    const pairs = [...D, ...S.flatMap((s) => s.a.flatMap((a) => s.g.map((g) => ({ a, g }))))];
+    let top = null;
+    for (let i = 0; i < pairs.length; i++) for (let j = i + 1; j < pairs.length; j++) {
+      const p = pairs[i], q = pairs[j];
+      if (p.a === q.a || dist(p.g, q.g) < 4) continue;
+      const u = similar(p, q);
+      if (!u || turn(u.rot, main.rot) > 0.06 || u.k < main.k * 0.3 || u.k > main.k * 1.3) continue;
+      const l = [...D.filter((x) => dist(u.to(x.a), x.g) < 2), ...nearest(S, u.to, 2)];
+      if (!top || l.length > top.length) top = l;
+    }
+    if (!top || top.length < 7) break;
+    const err = Math.max(...errorsOf(top)), t = affine(top);
+    if (!t || err > tol) break;
+    const box = [0, 1].map((k) => [Math.min(...top.map((p) => p.a[k])) - 6 * px, Math.max(...top.map((p) => p.a[k])) + 6 * px]);
+    regions.push({ to: t, box, max: err });
+    D = D.filter((p) => !top.includes(p)); S = without(S, top);
   }
-  // Все возможные места точки: как есть и со сдвигом соседних врезок
+  /* Врезки этажей нарисованы в одном масштабе (у карты он один или два), у каждой свой сдвиг. Масштаб и поворот подсказывает
+     любая пара дверей одного этажа; верим им, если с ними сходятся и другие двери: одна пара «сходится» всегда. */
+  const floorsOf = (list, k, rot) => {
+    const c = k * Math.cos(rot), s = k * Math.sin(rot), at = (a) => [c * a[0] - s * a[1], s * a[0] + c * a[1]], groups = [];
+    for (const p of list) {
+      const q = at(p.a), d = [p.g[0] - q[0], p.g[1] - q[1]];
+      const mine = groups.filter((x) => x.list.every((y) => dist(y.d, d) < 2 && Math.abs(y.p.y - p.y) < 1.5)).sort((x, y) => dist(x.list[0].d, d) - dist(y.list[0].d, d))[0];
+      if (mine) mine.list.push({ p, d }); else groups.push({ list: [{ p, d }] });
+    }
+    const real = groups.filter((x) => new Set(x.list.map((y) => y.p.key)).size > 1);
+    return { at, k, real, proof: real.reduce((n, x) => n + x.list.length - 1, 0), loose: real.reduce((n, x) => n + x.list.reduce((m, y) => m + dist(y.d, x.list[0].d), 0), 0) };
+  };
+  const floors = [], single = {}; // single — масштаб врезок для одиноких дверей
+  const take = (f) => {
+    for (const g of f.real) {
+      const d = [0, 1].map((i) => g.list.reduce((m, x) => m + x.d[i], 0) / g.list.length);
+      floors.push({ doors: g.list.map((x) => x.p.a), y: g.list[0].p.y, k: f.k, to: (a) => { const q = f.at(a); return [q[0] + d[0], q[1] + d[1]]; }, max: Math.max(...g.list.map((x) => dist(x.d, d))) });
+    }
+    const used = f.real.flatMap((g) => g.list.map((x) => x.p));
+    D = D.filter((p) => !used.includes(p));
+  };
+  for (let n = 0; n < 2 && D.length > 2; n++) {
+    let top = null;
+    for (const p of D) for (const q of D) {
+      if (p === q || Math.abs(p.y - q.y) > 1.5 || dist(p.g, q.g) < 3) continue;
+      const u = similar(p, q);
+      if (!u || turn(u.rot, main.rot) > 0.08 || u.k < main.k * 0.25 || u.k > main.k * 1.3) continue;
+      const f = floorsOf(D, u.k, u.rot);
+      if (!top || f.proof > top.proof || (f.proof === top.proof && f.loose < top.loose)) top = f;
+    }
+    if (!top || top.proof < 4) break;
+    take(top);
+    if (!single.at) Object.assign(single, { at: top.at, k: top.k });
+  }
+  if (D.length > 1) take(floorsOf(D, main.k, main.rot)); // масштаб общей карты известен и так: хватит двух дверей с одним сдвигом
+
+  const inBox = (r, a) => r.box.every(([lo, hi], k) => a[k] >= lo && a[k] <= hi);
+
+  // Одинокая дверь на врезке: известен только сдвиг, поэтому сама по себе она ничего не доказывает
+  const base = single.at || to, bk = single.k || main.k;
+  const insets = D.map((p) => { const q = base(p.a), d = [p.g[0] - q[0], p.g[1] - q[1]]; return { a: p.a, key: p.key, sure: false, to: (a) => { const r = base(a); return [r[0] + d[0], r[1] + d[1]]; } }; });
+  const reach = (f, a) => Math.min(...f.doors.map((d) => dist(d, a))) * f.k; // метров до ближайшей двери врезки
+  // Все возможные места точки: как есть, на врезке со своим переводом и со сдвигом соседней двери
   const places = (a) => {
-    const q = to(a), out = [{ g: q, sure: true, direct: true }];
-    for (const i of insets.filter((x) => dist(x.a, a) < 420).sort((x, y) => dist(x.a, a) - dist(y.a, a))) out.push({ g: [q[0] + i.d[0], q[1] + i.d[1]], sure: i.sure, by: i.key });
+    const out = [{ g: to(a), sure: true, direct: true }];
+    for (const r of regions) if (inBox(r, a)) out.push({ g: r.to(a), sure: true, direct: true });
+    const near = floors.map((f) => ({ f, d: reach(f, a) })).filter((x) => x.d < 30).sort((x, y) => x.d - y.d);
+    const at = near.filter((x) => x.d < 3 + near[0].d * 1.6), known = at.every((x) => Math.abs(x.f.y - at[0].f.y) < 1.5); // между врезками двух этажей этаж не угадываем
+    for (const { f, d } of at) out.push({ g: f.to(a), y: known ? f.y : null, floor: d, sure: true });
+    for (const i of insets.filter((x) => dist(x.a, a) * bk < 30).sort((x, y) => dist(x.a, a) - dist(y.a, a))) out.push({ g: i.to(a), sure: i.sure, by: i.key });
     return out;
   };
-  const nearInset = (a) => insets.some((x) => dist(x.a, a) < 420);
-  return { to, places, nearInset, insets, used: best.length, total: pairs.length, max: Math.max(...errors), rms: Math.sqrt(errors.reduce((s, e) => s + e * e, 0) / errors.length) };
+  const nearInset = (a) => regions.some((r) => inBox(r, a)) || floors.some((f) => reach(f, a) < 40) || insets.some((x) => dist(x.a, a) * bk < 40);
+  // Стоит ли отметка на общей карте, а не на врезке: рядом есть проверенные двери, документы и выходы, а тех, что не сошлись, ближе нет
+  const good = [...best.map((p) => p.a), ...exits.filter((p) => dist(to(p.a), p.g) < 15).map((p) => p.a)];
+  const bad = [...doors.filter((p) => !best.includes(p)), ...exits.filter((p) => dist(to(p.a), p.g) > 40)].map((p) => p.a).concat(without(sets, best).flatMap((x) => x.a));
+  const onMain = (a) => { const d = Math.min(...good.map((q) => dist(q, a))); return d < 150 * px && !bad.some((q) => dist(q, a) < d * 1.5 + 20 * px); };
+  return { to, main, onMain, scales: [...new Set(floors.map((f) => f.k))], places, nearInset, insets, used: best.length, inset: floors.length + regions.length, max: Math.max(...errors, ...floors.map((f) => f.max), ...regions.map((r) => r.max)) };
+}
+
+/* Точный перевод рядом с отметкой. Соседние отметки того же вида (ящики, куртки, сейфы, двери, документы) должны лечь на такие же
+   предметы игры. Подбираем сдвиг, а для врезок этажей и масштаб, при котором сходится больше всего соседей.
+   marks: [{ a, kind }], game: { kind: [[x, y, z]] } */
+function localFit(fit, marks, game) {
+  const cell = 2, grid = {}, { k: K, rot } = fit.main, px = 1 / K;
+  for (const [kind, list] of Object.entries(game)) { const g = (grid[kind] = new Map()); for (const p of list) { const c = Math.floor(p[0] / cell) + ':' + Math.floor(p[2] / cell); g.set(c, [...(g.get(c) || []), p]); } }
+  const hit = (kind, x, z, tol) => {
+    let best = null, d = tol;
+    const g = grid[kind]; if (!g) return null;
+    const cx = Math.floor(x / cell), cz = Math.floor(z / cell);
+    for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) for (const p of g.get((cx + i) + ':' + (cz + j)) || []) { const e = Math.hypot(p[0] - x, p[2] - z); if (e < d) { d = e; best = p; } }
+    return best;
+  };
+  const scales = [K, ...fit.scales, ...Array.from({ length: 52 }, (_, i) => K * 0.22 * 1.035 ** i)];
+  const cos = Math.cos(rot), sin = Math.sin(rot), memo = new Map();
+  const solve = (a) => {
+    const id = a.join(); if (memo.has(id)) return memo.get(id);
+    const near = marks.filter((x) => grid[x.kind]).map((x) => ({ x, d: dist(x.a, a) })).filter((x) => x.d < 45 * px).sort((x, y) => x.d - y.d).slice(0, 22).map(({ x }) => ({ kind: x.kind, v: [x.a[0] - a[0], x.a[1] - a[1]] }));
+    const tryAt = (k, o, tol) => { const m = []; for (const n of near) { const x = o[0] + k * (cos * n.v[0] - sin * n.v[1]), z = o[1] + k * (sin * n.v[0] + cos * n.v[1]), p = hit(n.kind, x, z, tol); if (p) m.push({ p, d: [p[0] - x, p[2] - z], far: Math.hypot(...n.v) }); } return m; };
+    // подсказки берём от самых редких видов: у них меньше вариантов
+    const hints = [...near].sort((x, y) => game[x.kind].length - game[y.kind].length).slice(0, 7);
+    // o — где в игре окажется сама отметка; каждую пару «сосед — предмет игры» проверяем как подсказку
+    const search = (k, ok) => {
+      let top = null; const tops = [];
+      for (const n of hints) for (const p of game[n.kind]) {
+        const o = [p[0] - k * (cos * n.v[0] - sin * n.v[1]), p[2] - k * (sin * n.v[0] + cos * n.v[1])];
+        if (!ok(o)) continue;
+        const m = tryAt(k, o, 1.6);
+        if (m.length < 3) continue;
+        tops.push({ n: m.length, o });
+        if (!top || m.length > top.m.length) top = { m, o, k };
+      }
+      if (top) top.rival = Math.max(0, ...tops.filter((t) => dist(t.o, top.o) > 4).map((t) => t.n));
+      return top;
+    };
+    const base = fit.to(a);
+    let r = search(K, (o) => dist(o, base) < 16);
+    if (!(r && r.m.length >= 4 && r.m.length >= near.length * 0.5 && r.rival <= r.m.length * 0.7)) {
+      r = null;
+      for (const k of scales) { const t = search(k, () => true); if (t && (!r || t.m.length > r.m.length)) { if (r && dist(r.o, t.o) > 4) t.rival = Math.max(t.rival, r.m.length); r = t; } else if (t && r && dist(r.o, t.o) > 4) r.rival = Math.max(r.rival, t.m.length); }
+      if (!(r && r.m.length >= 6 && r.m.length >= near.length * 0.5 && r.rival <= r.m.length * 0.7)) r = null; else r.inset = true;
+    }
+    if (r) { const s = [0, 1].map((i) => r.m.reduce((t, x) => t + x.d[i], 0) / r.m.length); r = { g: [r.o[0] + s[0], r.o[1] + s[1]], y: r.m.sort((p, q) => p.far - q.far)[0].p[1], n: r.m.length, of: near.length, inset: !!r.inset, k: r.k / K }; }
+    memo.set(id, r);
+    return r;
+  };
+  return solve;
 }
 
 // ---- контуры зон из SVG ----
@@ -113,4 +266,4 @@ function zoneDist(outline, p, centre) {
   return Math.min(...o.map((a, i) => { const b = o[(i + 1) % o.length], l = dist(a, b) ** 2, t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / l)) : 0; return dist(p, [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]); }));
 }
 
-module.exports = { fitMap, dangerZones, zoneDist, inside, dist, flatten };
+module.exports = { fitMap, localFit, dangerZones, zoneDist, inside, dist, flatten };

@@ -23,26 +23,24 @@ function byHeading(text) {
 }
 const GALLERY = /<gallery[^>]*>([\s\S]*?)<\/gallery>/g;
 const INLINE = /\[\[(?:File|Файл):([^\]|]+)(?:\|[^\]]*)?\]\](?:\s*<br\s*\/?>\s*([^<\n]*))?/gi;
-// Все картинки раздела по порядку: файл, подпись, абзац перед галереей и номер галереи
+// Все картинки раздела по порядку: файл, подпись, абзац и заголовок над ними, номер группы (одна группа — один абзац или галерея)
 function photos(text) {
   const out = [];
-  const blocks = [];
-  let last = 0, m;
-  GALLERY.lastIndex = 0;
-  while ((m = GALLERY.exec(text))) { blocks.push([text.slice(last, m.index), m[1]]); last = GALLERY.lastIndex; }
-  blocks.push([text.slice(last), '']);
-  let para = '', head = '';
-  blocks.forEach(([before, body], g) => {
-    const inline = [...before.matchAll(INLINE)].filter((x) => !/\|link=|\d{1,2}px\]\]/.test(x[0]) || /300x|240px|360px|265px/.test(x[0]));
-    const lines = before.replace(/\{\|[\s\S]*?\n\|\}/g, '').split('\n').map((l) => { const h = /^=+\s*(.*?)\s*=+$/.exec(l.trim()); if (h) { head = plain(h[1]); para = ''; return ''; } return plain(l.replace(/^[*:#]+/, '')); }).filter((l) => l.length > 3);
-    if (lines.length) para = lines[lines.length - 1];
-    for (const x of inline) out.push({ f: norm(x[1]), c: plain(x[2]), para, head, g });
-    for (const line of body.split('\n')) {
-      const x = /^\s*(?:(?:File|Файл|Image):)?([^|]+\.(?:png|jpe?g|webp))\s*(?:\|(.*))?$/i.exec(line);
-      if (x) out.push({ f: norm(x[1]), c: plain(x[2]), para, head, g });
-    }
-  });
-  return out.map((p) => ({ ...p, f: p.f[0].toUpperCase() + p.f.slice(1) }));
+  let para = '', head = '', g = 0, gallery = false;
+  const add = (f, c) => { f = norm(f); out.push({ f: f[0].toUpperCase() + f.slice(1), c: plain(c), para, head, g }); };
+  for (const line of text.replace(/(<\/?gallery[^>]*>)/g, '\n$1\n').split('\n')) {
+    if (/^<gallery/.test(line)) { gallery = true; g++; continue; }
+    if (/^<\/gallery/.test(line)) { gallery = false; continue; }
+    if (gallery) { const x = /^\s*(?:(?:File|Файл|Image):)?([^|]+\.(?:png|jpe?g|webp))\s*(?:\|(.*))?$/i.exec(line); if (x) add(x[1], x[2]); continue; }
+    const h = /^=+\s*(.*?)\s*=+\s*$/.exec(line.trim());
+    if (h) { head = plain(h[1]); para = ''; g++; continue; }
+    let pics = 0;
+    for (const x of line.matchAll(INLINE)) { pics++; if (!/\|link=|\d{1,2}px\]\]/.test(x[0]) || /300x|240px|360px|265px/.test(x[0])) add(x[1], x[2]); }
+    if (pics || /^\s*(\{\||\|)/.test(line)) continue;
+    const t = plain(line.replace(/^[*:#]+/, '').replace(/\{\{[^{}]*\}\}/g, '').replace(/^\s*[!].*/, ''));
+    if (t.length > 3) { para = t; g++; }
+  }
+  return out;
 }
 // Первый абзац без галерей и таблиц
 function intro(text) {
