@@ -283,7 +283,7 @@ function toggleQuick() {
 let tileCache = null;
 const tiles = (url) => (tileCache = tileCache || createTiles(path.join(app.getPath('userData'), 'cache', 'tiles')))(url);
 let photoCache = null;
-const photos = (file) => (photoCache = photoCache || createPhotos(path.join(app.getPath('userData'), 'cache', 'photos')))(file);
+const photos = () => (photoCache = photoCache || createPhotos(path.join(app.getPath('userData'), 'cache', 'photos')));
 const svgCacheDir = () => path.join(app.getPath('userData'), 'cache', 'svg');
 
 const ctx = {
@@ -364,7 +364,7 @@ const ctx = {
   },
   priceHistory: (id) => data.priceHistory(store.mode(), id),
   tile: (url) => tiles(url),
-  photo: (file) => photos(file),
+  photo: Object.assign((file, map) => photos()(file, map), { state: (map) => photos().state(map) }),
   svg: async (url) => {
     const u = new URL(url);
     if (!['assets.tarkov.dev', 'raw.githubusercontent.com'].includes(u.hostname) || !u.pathname.endsWith('.svg')) {
