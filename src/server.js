@@ -184,7 +184,11 @@ function createHandler(ctx, { requireToken }) {
         return png ? send(req, res, 200, png, 'image/png', { 'Cache-Control': 'private, max-age=604800' }) : send(req, res, 404, { error: 'нет снимка' });
       }
       if (p === '/api/photo') {
-        const img = await ctx.photo(url.searchParams.get('f'));
+        let img;
+        try { img = await ctx.photo(url.searchParams.get('f')); } catch (err) {
+          if (err.code !== 'photo-blocked') throw err;
+          return send(req, res, 503, { error: err.message, blocked: true }); // без записи в журнал: фото на карте сотни
+        }
         return img ? send(req, res, 200, img, imageType(img), { 'Cache-Control': 'private, max-age=2592000' }) : send(req, res, 404, { error: 'нет такого фото' });
       }
       if (p === '/api/svg') {

@@ -93,9 +93,11 @@ const Places = (() => {
   const cdn = (p) => `https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/${p.u}/revision/latest/scale-to-width-down/1280?cb=${p.v}`;
   const apiPath = (f) => '/api/photo?f=' + encodeURIComponent(f);
   // Приложение на телефоне: фото берём с компьютера, а без него — прямо с вики, и храним у себя
+  let refused = false; // сервер картинок вики отказал: сами больше не просим, только по касанию
+  const failed = async (r) => { const e = await r.json().catch(() => ({})); return Object.assign(new Error('HTTP ' + r.status), { blocked: !!e.blocked || r.status === 403 || r.status === 429 }); };
   async function save(f) {
     const r = await (NET.down ? fetch(cdn(info(f)), { referrerPolicy: 'no-referrer' }) : fetch(NET.url(apiPath(f))));
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (!r.ok) throw await failed(r);
     const b = await r.blob();
     await NET.put(keyOf(f), b);
     return b;
@@ -113,10 +115,20 @@ const Places = (() => {
     if (!f || img.dataset.on) return;
     img.dataset.on = '1'; box.classList.remove('fail');
     img.onload = () => box.classList.add('ok');
-    const bad = () => { box.classList.add('fail'); delete img.dataset.on; };
-    img.onerror = (e) => { e.stopPropagation(); bad(); };
+    const bad = (e) => {
+      if (e && e.blocked) refused = true;
+      box.classList.add('fail'); delete img.dataset.on;
+      const el = $('.pg-fail', box); if (el) el.innerHTML = failHtml(f, e && e.blocked);
+      fillNote();
+    };
+    // на компьютере фото грузит сама картинка, поэтому причину отказа спрашиваем отдельно
+    img.onerror = (e) => { e.stopPropagation(); if (NET) bad(); else fetch(apiPath(f)).then(async (r) => bad(r.ok ? null : await failed(r)), () => bad()); };
     src(f).then((u) => { img.style.visibility = ''; img.src = u; }, bad);
   }
+  const failHtml = (f, blocked) => (blocked
+    ? `${ic('image')}<span>Вики не отдаёт фото программам. Его можно посмотреть на сайте</span>`
+    : `${ic('wifi-off')}<span>Фото не загрузилось. Нажмите, чтобы попробовать ещё раз</span>`)
+    + `<button class="small" data-act="url" data-url="${esc(WIKI.en + 'File:' + encodeURIComponent(f.replace(/ /g, '_')))}">${ic('external-link', 'sm')} Открыть на вики</button>`;
   const photoImg = (f, alt) => `<img data-photo="${esc(f)}" alt="${esc(alt || '')}" draggable="false">`;
 
   // Все фото карты заранее. Телефон делает это сам, пока рядом компьютер; на компьютере — по кнопке.
@@ -125,16 +137,16 @@ const Places = (() => {
   const allSaved = (d) => localStorage.getItem(savedKey(d)) === savedSign(d);
   async function fill(mapId = ui.map.mapId) {
     const d = data(mapId);
-    if (!d || job || allSaved(d) || (NET && NET.down)) return;
+    if (!d || job || refused || allSaved(d) || (NET && NET.down)) return;
     const list = Object.keys(d.db.photos), me = (job = { map: d.db.map, n: 0, of: list.length });
     let bad = 0;
     const have = new Set(NET ? await NET.get('photoList') || [] : []);
     for (const f of list) {
       if (job !== me || (NET && NET.down)) { bad++; break; }
       try {
-        if (!NET) await fetch(apiPath(f)).then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); });
+        if (!NET) await fetch(apiPath(f)).then(async (r) => { if (!r.ok) throw await failed(r); return r.blob(); });
         else if (!have.has(keyOf(f))) { await save(f); have.add(keyOf(f)); await new Promise((r) => setTimeout(r, 60)); }
-      } catch { if (++bad > 8) break; }
+      } catch (e) { bad++; if (e.blocked) refused = true; if (refused || bad > 8) break; }
       me.n++;
       if (me.n % 10 === 0) { if (NET) NET.put('photoList', [...have]); fillNote(); }
     }
@@ -149,6 +161,7 @@ const Places = (() => {
     if (!d) return '';
     const all = Object.keys(d.db.photos).length, where = NET || S.remote ? 'на телефоне' : 'на компьютере';
     if (allSaved(d)) return `<div class="small good">${ic('circle-check', 'sm')} Все фото этой карты сохранены ${where}: ${all}. Интернет не нужен.</div>`;
+    if (refused) return `<div class="small muted">${ic('info', 'sm')} Сервер картинок вики сейчас не отдаёт фото программам. Уже сохранённые видны, остальные можно открыть на сайте вики.</div>`;
     if (job && job.map === d.db.map) return `<div class="small muted">${ic('download', 'sm')} Сохраняю фото: ${job.n} из ${job.of}</div><div class="bar" style="margin-top:6px"><div style="width:${job.n / job.of * 100}%"></div></div>`;
     if (NET) return `<div class="small muted">${ic('info', 'sm')} Фото сохраняются на телефон сами, когда включён компьютер. Уже открытые видны и без интернета.</div>`;
     if (S.remote) return '';
@@ -238,7 +251,7 @@ const Places = (() => {
     const text = view === 'door' ? e.rec.door : view === 'key' ? e.rec.spawn : view === 'quest' ? e.quest : {};
     return `<div class="pl-title">${back}${iconOf(e)}<div class="grow"><b>${esc(e.name)}</b>${e.item && e.rec ? `<small>${fleaPrice(item(e.item)) ? rub(fleaPrice(item(e.item))) + ' на барахолке' : 'на барахолке не продаётся'}</small>` : t ? `<small>Квест · ${esc(trader(t.trader).name)}</small>` : ''}</div><button class="icon-btn pl-back only-m" data-act="toggleSide" title="Закрыть">${ic('x')}</button></div>
       ${e.kinds.length > 1 ? `<div class="seg" style="margin-top:10px">${e.kinds.map((k) => `<button class="small ${k === view ? 'on' : ''}" data-act="plView" data-v="${k}">${esc(TITLES[k](e))}</button>`).join('')}</div>` : ''}
-      <div class="pg"><div class="pg-track" id="pgTrack">${list.map((x, i) => `<div class="pg-s" ${x.f ? `data-act="plZoom" data-i="${i}"` : ''}>${x.f ? photoImg(x.f, x.c) + `<span class="pg-fail">${ic('wifi-off')}Фото не загрузилось. Первый раз нужен интернет</span>` : `<span class="pg-none">${ic('image')}Фото этого места нет</span>`}</div>`).join('')}</div>
+      <div class="pg"><div class="pg-track" id="pgTrack">${list.map((x, i) => `<div class="pg-s" ${x.f ? `data-act="plZoom" data-i="${i}"` : ''}>${x.f ? photoImg(x.f, x.c) + `<span class="pg-fail"></span>` : `<span class="pg-none">${ic('image')}Фото этого места нет</span>`}</div>`).join('')}</div>
         ${many ? `<button class="pg-a l" data-act="plMove" data-v="-1" title="Предыдущее">${ic('chevron-right')}</button><button class="pg-a r" data-act="plMove" data-v="1" title="Следующее">${ic('chevron-right')}</button>` : ''}
         ${photos ? `<span class="pg-z">${ic('maximize', 'sm')}</span>` : ''}<span class="pg-n" id="pgN"></span><div class="pg-way" id="pgWay"></div></div>
       <div id="plInfo"></div><div class="pl-bar" id="plBar"></div>
@@ -408,7 +421,7 @@ const Places = (() => {
     list = list.filter((x) => x.f);
     box = document.createElement('div');
     box.className = 'pv'; box.id = 'photoView';
-    box.innerHTML = `<div class="pv-stage"><img alt="" draggable="false"><span class="pg-fail">${ic('wifi-off')}Фото не загрузилось. Первый раз нужен интернет</span></div>
+    box.innerHTML = `<div class="pv-stage"><img alt="" draggable="false"><span class="pg-fail"></span></div>
       <div class="pv-top"><span class="pg-n"></span><b class="grow">${esc(title)}</b><button class="icon-btn" data-act="pvClose" title="Закрыть">${ic('x')}</button></div>
       ${list.length > 1 ? `<button class="pg-a l" data-act="pvMove" data-v="-1" title="Предыдущее">${ic('chevron-right')}</button><button class="pg-a r" data-act="pvMove" data-v="1" title="Следующее">${ic('chevron-right')}</button>` : ''}
       <div class="pv-cap"></div>`;
@@ -432,7 +445,7 @@ const Places = (() => {
     box.at = () => list[i];
     const ptr = new Map(); let start = null, moved = 0, lastTap = 0;
     const mid = () => { const [a, b] = [...ptr.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) }; };
-    stage.addEventListener('pointerdown', (e) => { stage.setPointerCapture(e.pointerId); ptr.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (ptr.size === 1) { start = { x: e.clientX, y: e.clientY }; moved = 0; } else start = null; });
+    stage.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; stage.setPointerCapture(e.pointerId); ptr.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (ptr.size === 1) { start = { x: e.clientX, y: e.clientY }; moved = 0; } else start = null; });
     stage.addEventListener('pointermove', (e) => {
       const p = ptr.get(e.pointerId);
       if (!p) return;

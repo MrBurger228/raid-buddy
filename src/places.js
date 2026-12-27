@@ -6,6 +6,7 @@ const path = require('path');
 const DIR = path.join(__dirname, 'data', 'places');
 const CDN = 'https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/';
 const WIDTH = 1280;
+const PAUSE = 6 * 3600e3; // сервер картинок отказал программам — столько его не беспокоим
 
 let base = null;
 // { карта: база }. Список прочитанных страниц нужен только скрипту сбора — в программу не берём
@@ -27,11 +28,16 @@ function imageType(buf) {
 // Отдаёт фото по имени файла. Имена — только из базы, поэтому через нас нельзя скачать что-то постороннее.
 function createPhotos(dir, { get = fetch, maps = all() } = {}) {
   const known = new Map(Object.values(maps).flatMap((m) => Object.entries(m.photos))), busy = new Map();
+  let until = 0;
+  const refused = () => Object.assign(new Error('сервер картинок вики не отдаёт фото программам'), { code: 'photo-blocked' });
   async function load(p) {
     const file = path.join(dir, p.v + '_' + p.u.replace(/[^\w.-]/g, '_')); // v — версия фото на вики: заменили снимок — скачаем новый
     try { return await fs.promises.readFile(file); } catch { /* ещё не качали */ }
+    if (Date.now() < until) throw refused();
     const res = await get(photoUrl(p), { signal: AbortSignal.timeout(20000) });
     if (res.status === 404) return null;
+    // проверка «вы не робот» или «слишком часто»: не обходим её и не повторяем запросы
+    if (res.status === 403 || res.status === 429) { until = Date.now() + PAUSE; throw refused(); }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const buf = Buffer.from(await res.arrayBuffer());
     if (!imageType(buf)) throw new Error('вместо фото пришло что-то другое');
