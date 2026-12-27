@@ -1,22 +1,347 @@
 {
-  "streets-of-tarkov": {
-    "X-ray room key": {
-      "XRayStreetsVetClinic1.png": [213.29, 1.55, 172.63],
-      "XRayStreetsVetClinic3.png": [230.07, 5.09, 175.25],
-      "XRayStreetsPolyclinic1.png": [182.93, 0.06, 118.49],
-      "XRayStreetsPolyclinic2.png": [182.72, 3.06, 123.87]
-    },
-    "docs": {
-      "Financial documents streets of tarkov spawn 5.png": [-41.51, 6.39, -45.62],
-      "Financial documents streets of tarkov spawn 8.png": [-88.99, 5.93, 72.25],
-      "Financial documents streets of tarkov spawn 9.png": [-31.39, 7.52, -113.87],
-      "Financial documents streets of tarkov spawn 10.png": [-163.53, 6.95, 228.01],
-      "Financial documents streets of tarkov spawn 12.png": [136.64, 6.67, 370.82],
-      "User documentation streets of tarkov spawn 4.png": [-170.89, 7.01, 223.75],
-      "User documentation streets of tarkov spawn 7.png": [-38.07, 7.52, -110.91],
-      "User documentation streets of tarkov spawn 8.png": [-26.41, 5.88, -36.14],
-      "User documentation streets of tarkov spawn 14.png": [139.57, 7.33, 376.78],
-      "User documentation streets of tarkov spawn 15.png": [135.2, -2.67, 2.83]
-    }
+ "streets-of-tarkov": {
+  "X-ray room key": {
+   "XRayStreetsVetClinic1.png": [
+    213.29,
+    1.55,
+    172.63
+   ],
+   "XRayStreetsVetClinic3.png": [
+    230.07,
+    5.09,
+    175.25
+   ],
+   "XRayStreetsPolyclinic1.png": [
+    182.93,
+    0.06,
+    118.49
+   ],
+   "XRayStreetsPolyclinic2.png": [
+    182.72,
+    3.06,
+    123.87
+   ]
+  },
+  "docs": {
+   "Financial documents streets of tarkov spawn 5.png": [
+    -41.51,
+    6.39,
+    -45.62
+   ],
+   "Financial documents streets of tarkov spawn 8.png": [
+    -88.99,
+    5.93,
+    72.25
+   ],
+   "Financial documents streets of tarkov spawn 9.png": [
+    -31.39,
+    7.52,
+    -113.87
+   ],
+   "Financial documents streets of tarkov spawn 10.png": [
+    -163.53,
+    6.95,
+    228.01
+   ],
+   "Financial documents streets of tarkov spawn 12.png": [
+    136.64,
+    6.67,
+    370.82
+   ],
+   "User documentation streets of tarkov spawn 4.png": [
+    -170.89,
+    7.01,
+    223.75
+   ],
+   "User documentation streets of tarkov spawn 7.png": [
+    -38.07,
+    7.52,
+    -110.91
+   ],
+   "User documentation streets of tarkov spawn 8.png": [
+    -26.41,
+    5.88,
+    -36.14
+   ],
+   "User documentation streets of tarkov spawn 14.png": [
+    139.57,
+    7.33,
+    376.78
+   ],
+   "User documentation streets of tarkov spawn 15.png": [
+    135.2,
+    -2.67,
+    2.83
+   ]
   }
+ },
+ "customs": {
+  "Dorm room 303 key": {
+   "Dorm303CustomsTigr.png": [
+    564.93,
+    -0.34,
+    -24.61
+   ],
+   "Dorms303KeyInMilitaryCheckpoint.png": [
+    584.91,
+    0.94,
+    6.23
+   ]
+  }
+ },
+ "shoreline": {
+  "Health Resort west wing office room 112 key": {
+   "~West202": [
+    -232.8,
+    0.13,
+    -86.5
+   ],
+   "~West227Utility": [
+    -141.05,
+    0.72,
+    -76.01,
+    "w"
+   ],
+   "~EastWing2FKeyrack": [
+    -298.8,
+    0.13,
+    -96.7
+   ],
+   "~EastWing3F(?:Below)?Keyrack": [
+    -298.5,
+    3.02,
+    -96.9
+   ],
+   "WestWing112ShorelineEast112.png": [
+    -314.49,
+    -3.7,
+    -80.19
+   ]
+  },
+  "Health Resort west wing room 216 key": {
+   "~West202": [
+    -232.8,
+    0.13,
+    -86.5
+   ],
+   "~West227Utility": [
+    -141.05,
+    0.72,
+    -76.01,
+    "w"
+   ],
+   "~EastWing2FKeyrack": [
+    -298.8,
+    0.13,
+    -96.7
+   ],
+   "~EastWing3F(?:Below)?Keyrack": [
+    -298.5,
+    3.02,
+    -96.9
+   ],
+   "Key 216 spawn location.png": [
+    -272.6,
+    -0.01,
+    -139.34
+   ]
+  },
+  "Health Resort west wing room 220 key": {
+   "~West202": [
+    -232.8,
+    0.13,
+    -86.5
+   ],
+   "~West227Utility": [
+    -141.05,
+    0.72,
+    -76.01,
+    "w"
+   ],
+   "~EastWing2FKeyrack": [
+    -298.8,
+    0.13,
+    -96.7
+   ],
+   "~EastWing3F(?:Below)?Keyrack": [
+    -298.5,
+    3.02,
+    -96.9
+   ]
+  },
+  "Health Resort east wing room 328 key": {
+   "~West202": [
+    -232.8,
+    0.13,
+    -86.5
+   ],
+   "~West227Utility": [
+    -141.05,
+    0.72,
+    -76.01,
+    "w"
+   ],
+   "~EastWing2FKeyrack": [
+    -298.8,
+    0.13,
+    -96.7
+   ],
+   "~EastWing3F(?:Below)?Keyrack": [
+    -298.5,
+    3.02,
+    -96.9
+   ]
+  },
+  "Health Resort east wing room 306 key": {
+   "~West202": [
+    -232.8,
+    0.13,
+    -86.5
+   ],
+   "~West227Utility": [
+    -141.05,
+    0.72,
+    -76.01,
+    "w"
+   ],
+   "~EastWing2FKeyrack": [
+    -298.8,
+    0.13,
+    -96.7
+   ],
+   "~EastWing3F(?:Below)?Keyrack": [
+    -298.5,
+    3.02,
+    -96.9
+   ]
+  },
+  "TerraGroup Labs keycard (Blue)": {
+   "Lab Quarantine Key Location.png": [
+    -155.87,
+    -2.97,
+    -89.47
+   ],
+   "BlueKC-West325-Spawn.png": [
+    -154.25,
+    2.08,
+    -88.57
+   ],
+   "BlueKC-West219-Spawn.png": [
+    -174.5,
+    -0.07,
+    -77.85
+   ]
+  }
+ },
+ "reserve": {
+  "RB-OB key": {
+   "RBOBReserveWhiteKing1.png": [
+    -73.32,
+    0.2,
+    7.15
+   ],
+   "RBOBReserveWhiteKing2.png": [
+    -66.56,
+    0.18,
+    6.86
+   ]
+  },
+  "RB-ORB2 key": {
+   "RB-ORB2 spawn 1.png": [
+    -75.12,
+    -15.33,
+    165.34
+   ]
+  }
+ },
+ "lighthouse": {
+  "Operating room key": {
+   "Operating room key spawn warehouse 3 1.png": [
+    -175.28,
+    8.73,
+    -650.86
+   ],
+   "Operating room key spawn warehouse 3 3.png": [
+    -178.56,
+    6.16,
+    -648.88
+   ]
+  }
+ },
+ "the-lab": {
+  "TerraGroup Labs keycard (Blue)": {
+   "BlueKeycardInRecreationOppositeParking1.png": [
+    -229.32,
+    0.05,
+    -375.51
+   ]
+  },
+  "TerraGroup Labs keycard (Yellow)": {
+   "YellowKeycardLocation1.png": [
+    -172.45,
+    5.14,
+    -344.02
+   ]
+  },
+  "TerraGroup Labs keycard (Green)": {
+   "Green keycard spawn.png": [
+    -134.58,
+    0.97,
+    -410.86
+   ],
+   "GreenKeycardSpawnSecurityAresnal.jpg": [
+    -269.44,
+    4.78,
+    -324.52
+   ],
+   "ManagerOfficeReception.png": [
+    -178.25,
+    5.14,
+    -343.04
+   ]
+  },
+  "TerraGroup Labs manager's office room key": {
+   "Managers Office Key Location 1.png": [
+    -156.86,
+    0.88,
+    -393.03
+   ],
+   "Managers Office Key Location 3.png": [
+    -197.89,
+    5,
+    -408.47
+   ]
+  },
+  "TerraGroup Labs weapon testing area key": {
+   "WeapTestingKeyGym1.png": [
+    -241.38,
+    0.64,
+    -294.98
+   ],
+   "Lab. key. testing area (weap.) Key Location Arsenal.png": [
+    -253.3,
+    5.25,
+    -320.68
+   ]
+  }
+ },
+ "the-labyrinth": {
+  "Corpse room key": {
+   "Corpse room key spawn 1.png": [
+    -6.83,
+    0.8,
+    14.97
+   ],
+   "Corpse room key spawn 4.png": [
+    -17.22,
+    0.67,
+    48.16
+   ],
+   "Corpse room key spawn 6.png": [
+    0.26,
+    0.95,
+    54.58
+   ]
+  }
+ }
 }

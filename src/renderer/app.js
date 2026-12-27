@@ -17,7 +17,7 @@ const ui = {
   needed: { scope: 'all', fir: false, q: '', hideDone: true },
   ammo: { caliber: '', sort: 'pen' },
   overview: { map: null },
-  map: { mapId: null, layers: null, floor: null, side: window.innerWidth > 760, tab: 'loot', follow: true, focus: null, q: '', views: {} },
+  map: { mapId: null, layers: null, floor: null, side: window.innerWidth > 760 && window.innerHeight > 520, tab: 'loot', follow: true, focus: null, q: '', views: {} },
   loot: { q: '', loose: true, cont: true, all: false, route: false, count: 8, by: 'chance', top: false, pins: [], on: true, at: null, done: {} },
   quick: { q: '' },
 };
@@ -550,6 +550,7 @@ const MapView = (() => {
       const z = Math.min(native, at.z + q - 1), f = 2 ** (z - at.z), jobs = [], k = box ? box.s * q : 1;
       for (let i = 0; i < Math.max(1, f); i++) for (let j = 0; j < Math.max(1, f); j++) jobs.push(loadTile(src, z, Math.floor(at.x * f) + i, Math.floor(at.y * f) + j).then((blob) => ({ blob, i, j })));
       Promise.all(jobs).then((parts) => {
+        if (mask && !schema) return; // карту уже сменили
         parts = parts.filter((p) => p.blob);
         if (!parts.length) { done(null, tile); return; }
         roomQueue.push({
@@ -586,16 +587,32 @@ const MapView = (() => {
     return L.divIcon({ className: '', iconSize: [size, size], iconAnchor: [size / 2 - dx, size / 2],
       html: `<div class="mk" style="width:${size}px;height:${size}px;background:${color}">${ICONS[text] ? ic(text) : text}${tag ? `<span class="mk-tag">${esc(tag)}</span>` : ''}</div>` });
   }
-  function addMarker(group, p, color, popup, { size = 14, text = '', label = '', search = '', tag = '', z = 0, dx = 0 } = {}) {
+  function addMarker(group, p, color, popup, { size = 14, text = '', label = '', search = '', tag = '', z = 0, dx = 0, exit = null } = {}) {
     const m = L.marker(pos(p), { zIndexOffset: z, icon: dot(color, size, text, tag, dx), riseOnHover: true });
     if (popup) m.bindPopup(popup);
     if (label) m.bindTooltip(esc(label), { permanent: false, direction: 'top', offset: [0, -6] });
     m.addTo(groups[group]);
-    markersMeta.push({ m, p, g: group });
+    markersMeta.push({ m, p, g: group, exit });
     counts[group] = (counts[group] || 0) + 1;
     const st = search || label;
     if (st) sidx.push({ txt: st.toLowerCase(), label: label || st, g: group, p, ref: m });
     return m;
+  }
+  // Ближайший выход ЧВК; каждое следующее касание — следующий по расстоянию
+  let exitAt = { seen: null, i: 0 };
+  function nearExit() {
+    const me = map && here();
+    if (!map) return;
+    if (!me) return toast('Сначала нажмите PrtScn в рейде, чтобы карта знала, где вы', 'camera');
+    const list = markersMeta.filter((x) => x.exit && x.exit.faction !== 'scav' && !(x.exit.cond && x.exit.cond.unknown)).sort((a, b) => LootFinder.dist(me, a.p) - LootFinder.dist(me, b.p));
+    if (!list.length) return toast('Для этой карты выходы неизвестны', 'door-open');
+    const seen = lastPosTime() + mapId;
+    exitAt = { seen, i: exitAt.seen === seen ? (exitAt.i + 1) % list.length : 0 };
+    const x = list[exitAt.i], w = wayTo(x.p);
+    if (!layersState()[x.g]) { toggleLayer(x.g); renderLayerList(); }
+    showPoint(x.p);
+    setTimeout(() => x.m.openPopup(), 400);
+    toast(`${x.exit.name}: ${w.m} м.${list.length > 1 ? ' Ещё раз — следующий' : ''}`, 'door-open');
   }
   function flash(p) {
     if (!map) return;
@@ -757,6 +774,7 @@ const MapView = (() => {
       if (f !== floorNow()) setFloor(f);
     }
     if (finder && finder.route) routeRefresh();
+    Places.renderNear();
     if (centre && ui.map.follow) map.setView(pos(last.position), Math.max(map.getZoom(), (cfg.minZoom || 1) + 2), { animate: true });
   }
 
@@ -835,7 +853,7 @@ const MapView = (() => {
       const unknown = !!(e.cond && e.cond.unknown), g = exitGroup(e), who = { pmc: 'ЧВК', pmcif: 'ЧВК', scav: 'Дикий', shared: 'общий для ЧВК и Дикого' }[g];
       const at = e.cond && e.cond.outside ? { x: e.position.x, z: e.position.z } : e.position; // без высоты метка видна на всех этажах
       addMarker(g, at, layerColor(g), () => exitPopup(e, who) + '<br>' + Places.exitBlock(e.id) + pinBtn(e.position, e.name, 'door-open'), { size: 24, text: e.cond ? e.cond.ic : 'door-open', tag: e.cond && !(unknown && near(e, 40)) ? e.cond.s : '', label: e.name,
-        z: g === 'scav' || unknown ? 0 : e.cond ? 500 : 600, dx: (g === 'scav' || unknown) && near(e, 15) ? 18 : 0,
+        z: g === 'scav' || unknown ? 0 : e.cond ? 500 : 600, exit: e, dx: (g === 'scav' || unknown) && near(e, 15) ? 18 : 0,
         search: `${e.name} выход ${g === 'scav' ? '' : e.cond ? 'с условием ' + e.cond.s : 'без условий'}` });
     }
     for (const t of m.transits) addMarker('transits', t.position, '#5fd0d6', () => `<b>${esc(t.name)}</b><br>Переход на: ${esc(mapName(t.to))}<br>${Places.exitBlock(t.id)}`, { size: 24, text: 'arrow-left-right', label: t.name });
@@ -942,9 +960,12 @@ const MapView = (() => {
       addOutline('hazards', z.o.map(([x, zz]) => ({ x, z: zz })), '#d9433a', popup, noSchema ? { fillOpacity: 0.22 } : { opacity: 0, fillOpacity: 0 });
       addMarker('hazards', middle(z.o), '#d9433a', popup, { size: 18, text: 'triangle-alert', search: ZONE[z.t] + ' опасн', label: ZONE[z.t] });
     }
+    const size = (h) => { const xs = (h.outline || []).map((p) => p.x), zs = (h.outline || []).map((p) => p.z); return xs.length ? (Math.max(...xs) - Math.min(...xs)) * (Math.max(...zs) - Math.min(...zs)) : 0; };
     for (const h of m.hazards) {
       const name = `<b>${esc(h.name || h.hazardType)}</b>`;
       if (paired(h)) { addOutline('hazbox', h.outline, '#b0584f', name + '<div class="muted small">Прямоугольник из данных игры. Точный контур — в слое «Опасные зоны».</div>', { dashArray: '5 5', fillOpacity: 0.05 }); counts.hazbox = (counts.hazbox || 0) + 1; continue; }
+      // Лабиринт: одна «зона» под полом накрывает всю карту, и настоящие ловушки в ней не видны
+      if (m.hazards.length > 5 && size(h) > 8 * m.hazards.reduce((a, x) => a + (x === h ? 0 : size(x)), 0)) { addOutline('hazbox', h.outline, '#b0584f', name + '<div class="muted small">Граница из данных игры накрывает почти всю карту, поэтому по умолчанию скрыта.</div>'); continue; }
       if (h.position) addMarker('hazards', h.position, '#d9433a', name, { size: 18, text: 'triangle-alert', search: (h.name || h.hazardType || '') + ' опасн' });
       addOutline('hazards', h.outline, '#d9433a');
     }
@@ -964,7 +985,7 @@ const MapView = (() => {
 
   // ---- места с фото ----
   let pinLayer = null;
-  const placeSize = () => (map.getZoom() < (cfg.minZoom || 1) + 1.5 ? 17 : 25); // издалека значки мельче, чтобы не закрывали карту
+  const placeSize = () => (map.getZoom() < (cfg.minZoom || 1) + 1.5 ? (LITE ? 20 : 17) : LITE ? 32 : 25); // издалека значки мельче, чтобы не закрывали карту
   function drawPlaces() {
     if (!map || !groups.places) return;
     groups.places.clearLayers();
@@ -977,22 +998,46 @@ const MapView = (() => {
       d.on('click', () => Places.openGroup(g.i)).bindTooltip(esc(g.label), { direction: 'top', offset: [0, -10] }).addTo(groups.places);
     }
     for (const e of Places.searchList(mapId)) sidx.push({ txt: e.txt.toLowerCase(), label: e.label, g: 'places', p: e.p, ref: { openPopup: e.open } });
+    Places.renderNear();
   }
   // Номера мест открытой карточки; at — место, которое сейчас на фото
+  const PL_PIN = LITE ? [34, 34] : [26, 26];
   function placePins(list, at, follow) {
     if (pinLayer) { pinLayer.remove(); pinLayer = null; }
     pinPts = list ? list.map((x) => x.p) : [];
     if (!map || !list || !list.length) return;
+    // на телефоне этаж открытого места включается сам: искать кнопку на бегу некогда
+    if (at && follow && SMALL() && at[1] !== null && hasFloors()) { const f = floorFor({ x: at[0], y: at[1], z: at[2] }); if (f !== floorNow()) setFloor(f); }
     pinLayer = L.layerGroup().addTo(map);
+    const me = lastPos();
+    if (at && me) L.polyline([pos(me), L.latLng(at[2], at[0])], { pane: 'routeLine', color: '#ffe08a', weight: 3, dashArray: '2 8', lineCap: 'round', interactive: false }).addTo(pinLayer);
     const near = (p) => !!at && Math.hypot(p.x - at[0], p.z - at[2]) < 0.5 && Math.abs((p.y || 0) - at[1]) < 0.5;
     for (const { p, n, i } of list) {
       const on = near(p), other = p.y !== undefined && hasFloors() && floorFor(p) !== floorNow();
-      L.marker(pos(p), { zIndexOffset: on ? 3000 : 2000, icon: L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 13], html: `<div class="pl-pin ${on ? 'on' : ''} ${other ? 'other' : ''}">${n || ic('lock')}</div>` }) }).on('click', () => Places.pinClick(i)).addTo(pinLayer);
+      L.marker(pos(p), { zIndexOffset: on ? 3000 : 2000, icon: L.divIcon({ className: '', iconSize: PL_PIN, iconAnchor: [PL_PIN[0] / 2, PL_PIN[1] / 2], html: `<div class="pl-pin ${on ? 'on' : ''} ${other ? 'other' : ''} ${ui.loot.done[LootFinder.keyOf(p)] ? 'done' : ''}">${n || ic('lock')}</div>` }) }).on('click', () => Places.pinClick(i)).addTo(pinLayer);
     }
     if (!at || !follow) return;
+    if (SMALL() && ui.map.side) { sheetFit(at, me); return; }
     // точка должна быть видна и не прятаться под панелью
     const q = map.latLngToContainerPoint(L.latLng(at[2], at[0])), s = map.getSize(), right = ui.map.side ? 370 : 40;
     if (q.x < 40 || q.y < 70 || q.x > s.x - right || q.y > s.y - 40) { ui.map.follow = false; renderFollowBtn(); map.panBy([q.x - (s.x - right) / 2, q.y - s.y / 2]); }
+  }
+
+  // Телефон: место и вы сами — в свободной части экрана над панелью. Если всё уже видно, карту не двигаем
+  function sheetFit(at, me) {
+    const s = map.getSize(), side = $('#mapside'), low = PHONE() ? s.y - side.offsetHeight : s.y, wide = PHONE() ? s.x : s.x - side.offsetWidth, p = L.latLng(at[2], at[0]), z = (cfg.minZoom || 1) + 2.5;
+    const free = (ll) => { const q = map.latLngToContainerPoint(ll); return q.x > 30 && q.x < wide - 30 && q.y > 66 && q.y < low - 24; };
+    const both = me && LootFinder.dist(me, { x: at[0], z: at[2] }) < 250;
+    if (map.getZoom() >= z - 0.5 && free(p) && (!both || free(pos(me)))) return;
+    ui.map.follow = false; renderFollowBtn();
+    map.fitBounds(L.latLngBounds(both ? [p, pos(me)] : [p]), { paddingTopLeft: [50, 76], paddingBottomRight: [50 + s.x - wide, s.y - low + 34], maxZoom: Math.max(map.getZoom(), z + 0.5) });
+  }
+  // Сколько метров и в какую сторону экрана от вас до места
+  function wayTo(p) {
+    const me = here();
+    if (!me || !map) return null;
+    const a = map.project(pos(me), 3), b = map.project(pos(p), 3);
+    return { m: Math.round(LootFinder.dist(me, p)), a: Math.round(Math.atan2(b.x - a.x, a.y - b.y) * 180 / Math.PI) };
   }
 
   // Приблизить карту так, чтобы номера мест не сливались; only — места одного здания, если открыли его метку
@@ -1120,13 +1165,17 @@ const MapView = (() => {
   const lastPos = () => lastSeen().position || null;
   const lastPosTime = () => lastSeen().time || 0;
 
+  // Где вы сейчас: отметили место осмотренным — значит, вы уже там, пока не придёт новая позиция
+  function here() {
+    const at = ui.loot.at;
+    return at && ui.loot.done[LootFinder.keyOf(at.p)] && at.seen === lastPosTime() ? at.p : lastPos();
+  }
+
   // Маршрут: пронумерованные остановки от вашей последней позиции.
   function routeBuild() {
     if (!finder) return;
     const left = finder.pts.filter((x) => !ui.loot.done[LootFinder.keyOf(x.p)]);
-    // облутали остановку — значит, вы уже там, пока не придёт новая позиция
-    const at = ui.loot.at, there = at && ui.loot.done[LootFinder.keyOf(at.p)] && at.seen === lastPosTime();
-    const from = there ? at.p : lastPos();
+    const from = here();
     const must = myPins().filter((x) => !ui.loot.done[x.k]).map((x) => ({ p: x.p, f: floorFor(x.p), key: x.k, chance: 1, pts: [{ kind: 'pin', p: x.p, n: x.n, ic: x.ic, items: [], t: 1, chance: 1 }] }));
     const taken = (s) => must.some((x) => x.f === s.f && LootFinder.dist(x.p, s.p) < 4);
     finder.route = LootFinder.route(LootFinder.stops(left, floorFor).filter((s) => !taken(s)), from, ui.loot.count, floorFor, { by: ui.loot.by, must });
@@ -1169,6 +1218,7 @@ const MapView = (() => {
     lootSave();
     map.closePopup();
     if (finder) { finderDraw(); if (finder.route) routeRefresh(); else renderLootPane(); renderFloors(); }
+    Places.renderNear();
   }
 
   function drawCustom() {
@@ -1259,9 +1309,12 @@ const MapView = (() => {
     if (!box) return;
     if (!hasFloors()) { box.innerHTML = ''; return; }
     const n = floorCounts(), now = floorNow();
-    box.innerHTML = floorList().map((f) => `<button data-floor="${f}" class="${now === f ? 'on' : ''}"><span class="grow">${esc(floorName(f))}</span>${n[f] ? `<small title="Мест с лутом на этом этаже">${n[f]}</small>` : ''}</button>`).join('');
+    box.innerHTML = floorList().map((f) => `<button data-floor="${f}" class="${now === f ? 'on' : ''}"><span class="grow">${esc(floorName(f))}</span>${n[f] ? `<small title="Мест с лутом на этом этаже">${n[f]}</small>` : ''}${now === f && floorList().length > 1 ? `<span class="only-m">${ic('layers', 'sm')}</span>` : ''}</button>`).join('');
+    // телефон: видна одна кнопка с текущим этажом, список раскрывается по касанию
     box.onclick = (e) => {
       const b = e.target.closest('button'); if (!b) return;
+      if (SMALL() && !box.classList.contains('open')) { box.classList.add('open'); return; }
+      box.classList.remove('open');
       map.closePopup();
       setFloor(b.dataset.floor === 'null' ? null : Number(b.dataset.floor));
     };
@@ -1279,7 +1332,7 @@ const MapView = (() => {
 
   return {
     pinBtn, drawPlaces, pins: placePins, pinsFit, closePopup: () => map && map.closePopup(),
-    LAYERS, LAYER_IC, build, finderRefresh, routeRefresh, routeFit, routeStart, lootDone, chanceTag, pointName, pointIc, pointColor, pointChance, pinToggle, lastPos, finder: () => finder, showPoint: (p) => map && showPoint(p), search, goto, rulerToggle, setAll, renderLayerList, rulerOn: () => !!ruler, zoom: (d) => map && (d > 0 ? map.zoomIn() : map.zoomOut()), drawPlayer, toggleLayer, layersState, setFloor, floorList, floorNow, floorCounts,
+    LAYERS, LAYER_IC, build, finderRefresh, routeRefresh, routeFit, routeStart, lootDone, chanceTag, pointName, pointIc, pointColor, pointChance, pinToggle, lastPos, here, wayTo, nearExit, finder: () => finder, showPoint: (p) => map && showPoint(p), search, goto, rulerToggle, setAll, renderLayerList, rulerOn: () => !!ruler, zoom: (d) => map && (d > 0 ? map.zoomIn() : map.zoomOut()), drawPlayer, toggleLayer, layersState, setFloor, floorList, floorNow, floorCounts,
     floorOf: (p) => (hasFloors() ? { f: floorFor(p), name: floorName(floorFor(p)) } : null),
     floorName: (f) => floorName(f),
     current: () => mapId, alive: () => !!map && document.body.contains(map.getContainer()),
@@ -1503,6 +1556,7 @@ function viewOverview() {
 
 // ---------- Карта ----------
 const PHONE = () => window.innerWidth <= 760;
+const SMALL = () => PHONE() || (L.Browser.mobile && window.innerHeight <= 520); // телефон стоя или боком
 function mapTabs() {
   const n = lootIds().length;
   return [['loot', 'package-search', 'Лут', n], ['places', 'camera', 'Фото', 0], ['layers', 'layers', 'Слои', 0], ['tasks', 'list-checks', 'Задачи', 0]]
@@ -1526,9 +1580,10 @@ function viewMap() {
       <button data-act="mapFull" title="Карта на весь экран" class="hide-m">${ic('maximize', 'sm')}</button>
     </div>
     <div class="floors" id="floors"></div>
-    <div class="zoombox"><button data-act="zoomIn" title="Приблизить">${ic('plus')}</button><button data-act="zoomOut" title="Отдалить">${ic('minus')}</button></div>
+    <div class="zoombox"><button data-act="nearExit" class="zb-exit" title="Ближайший выход">${ic('door-open')}</button><button data-act="centre" id="followBtn2" class="only-m ${ui.map.follow ? 'on' : ''}" title="Где я: держать карту на вашей позиции">${ic('locate-fixed')}</button><button data-act="zoomIn" title="Приблизить">${ic('plus')}</button><button data-act="zoomOut" title="Отдалить">${ic('minus')}</button></div>
     <div class="map-empty ${NET && NET.down ? 'hidden' : ''}" id="mapEmpty">${ic('camera')}<div><b>Где я?</b> В рейде нажмите <kbd>PrtScn</kbd> — через секунду здесь появится ваша точка и направление взгляда${S.remote ? '' : ', а на телефоне — то же самое'}.</div></div>
     <div class="route-bar hidden" id="routeBar"></div>
+    <div class="near-bar" id="nearBar"></div>
     <div class="mapside" id="mapside">
       <div class="ms-grip" data-act="toggleSide" title="Свернуть"><span></span></div>
       <div class="ms-head"><div class="tabs" id="sideTabs">${mapTabs()}</div><button class="icon-btn" data-act="toggleSide" title="Свернуть панель">${ic('x')}</button></div>
@@ -1553,8 +1608,16 @@ function setSide(open, tab) {
   if (tab) ui.map.tab = tab;
   const w = $('#mapwrap'); if (!w) return;
   w.classList.toggle('side-open', open);
+  if (SMALL()) sheetBack(open);
   renderSide();
 }
+// Телефон: «Назад» закрывает панель, а не приложение. Закрыли иначе — запись в истории остаётся пустой и берётся снова
+function sheetBack(open) {
+  const s = history.state || {};
+  if (open && !s.sheet) history[s.idle ? 'replaceState' : 'pushState']({ sheet: 1 }, '');
+  else if (!open && s.sheet) history.replaceState({ idle: 1 }, '');
+}
+window.addEventListener('popstate', (e) => { if (view === 'map' && ui.map.side && SMALL() && !(e.state && (e.state.sheet || e.state.photo))) setSide(false); });
 // всплывающие окна не должны прятаться под кнопками и панелью
 function popupMargins() {
   L.Popup.mergeOptions({ autoPanPaddingTopLeft: [12, PHONE() ? 70 : 112], autoPanPaddingBottomRight: [ui.map.side && !PHONE() ? 366 : 12, 20] });
@@ -1568,6 +1631,7 @@ function renderSide() {
   on('#lootBtn', lootOn());
   on('#layersBtn', ui.map.side && ui.map.tab === 'layers');
   on('#placesBtn', ui.map.side && ui.map.tab === 'places');
+  Places.renderNear();
 }
 // Телефон: панель закрывается ещё и смахиванием вниз за верхний край.
 function sheetSwipe() {
@@ -1707,13 +1771,14 @@ function renderRouteBar() {
   bar.classList.toggle('hidden', !s);
   const rb = $('#routeBtn'); if (rb) rb.classList.toggle('on', !!(ui.loot.route && f && f.route));
   const w = $('#mapwrap'); if (w) w.classList.toggle('has-route', !!s);
+  Places.renderNear();
   if (!s) return;
   const from = f.from, d = from ? Math.round(LootFinder.dist(from, s.p)) : null;
   const fl = MapView.floorOf(s.p);
   bar.innerHTML = `<span class="n" style="background:${MapView.pointColor(s.pts[0])}">1</span><div class="grow" data-act="routeGo" data-i="0"><b>${esc(MapView.pointName(s.pts[0]))}${s.pts.length > 1 ? ` +${s.pts.length - 1}` : ''}</b><small>${fl ? esc(fl.name) + ' · ' : ''}${d !== null ? d + ' м · ' : ''}${s.pts[0].kind === 'pin' || s.pts[0].sure ? '' : 'шанс '}${MapView.pointChance(s.pts[0])}${needKey(s)}</small></div>
     <button data-act="routeFit" class="icon-btn" title="Весь маршрут">${ic('route')}</button><button class="primary" data-act="routeDone" data-i="0">${ic('check', 'sm')} Облутал</button>`;
 }
-function renderFollowBtn() { const b = $('#followBtn'); if (b) b.classList.toggle('on', ui.map.follow); }
+function renderFollowBtn() { for (const id of ['#followBtn', '#followBtn2']) { const b = $(id); if (b) b.classList.toggle('on', ui.map.follow); } }
 function renderMapInfo() {
   const box = $('#mapRaidInfo'); if (!box) return;
   const m = B.maps[ui.map.mapId]; if (!m) return;
@@ -2573,6 +2638,7 @@ function render() {
   renderNav(); renderTop();
   const v = $('#view');
   v.classList.toggle('full', view === 'map');
+  document.body.classList.toggle('on-map', view === 'map'); // на телефоне карте нужен весь экран: поиск и режим прячем
   const fn = { overview: viewOverview, map: viewMap, quests: viewQuests, items: viewItems, needed: viewNeeded, hideout: viewHideout,
     kappa: viewKappa, bosses: viewBosses, ammo: viewAmmo, settings: viewSettings, guide: viewGuide, keys: viewKeys, tiers: viewTiers, traders: viewTraders, squad: viewSquad, builder: viewBuilder, sources: Places.viewSources }[view] || viewOverview;
   const switched = render.last !== view;
@@ -2730,6 +2796,7 @@ document.addEventListener('click', (e) => {
     linkHide: () => Link.hide(),
     appChangePc: () => { location.href = 'http://localhost/?change=1'; },
     toggleSide: () => setSide(!ui.map.side),
+    nearExit: () => { if (SMALL()) setSide(false); MapView.nearExit(); },
     pick: async () => {
       const r = await api('/api/action', { type: 'pickFolder', what: v });
       if (!r.path) return;
@@ -2795,7 +2862,7 @@ window.addEventListener('hashchange', () => {
 // картинки, которые не загрузились, просто скрываем
 document.addEventListener('error', (e) => { if (e.target && e.target.tagName === 'IMG') e.target.style.visibility = 'hidden'; }, true);
 
-function applyTheme() { document.body.className = (QUICK ? 'quick ' : '') + 'theme-' + (S.settings.theme || 'olive'); }
+function applyTheme() { document.body.className = (QUICK ? 'quick ' : '') + 'theme-' + (S.settings.theme || 'olive'); document.body.classList.toggle('on-map', view === 'map'); }
 
 async function loadBundle() {
   $('#loading').classList.remove('hidden');

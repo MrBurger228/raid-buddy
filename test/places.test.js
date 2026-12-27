@@ -5,11 +5,13 @@ const { all, createPhotos, imageType, photoUrl } = require('../src/places');
 const { fitMap, dangerZones, zoneDist, inside } = require('../tools/places/geo');
 const { photos, plain } = require('../tools/places/parse');
 
+const ALL = ['customs', 'factory', 'ground-zero', 'icebreaker', 'interchange', 'lighthouse', 'reserve', 'shoreline', 'streets-of-tarkov', 'terminal', 'the-lab', 'the-labyrinth', 'woods'];
+assert.deepStrictEqual(Object.keys(all()).sort(), ALL, 'база есть для каждой карты');
 // каждая ссылка базы на фото и здание должна существовать, координаты — быть числами
 for (const [nn, db] of Object.entries(all())) {
   assert(/^\d{4}-\d\d-\d\d$/.test(db.checked) && /^\d+(\.\d+){3}$/.test(db.game), nn + ': дата и версия игры');
   const ph = (list) => (list || []).forEach(([f]) => assert(db.photos[f], `${nn}: нет сведений о фото ${f}`));
-  const pt = (x) => { if (x.p) assert(x.p.length === 3 && x.p.every(Number.isFinite)); assert([1, 2].includes(x.s)); if (x.b !== undefined) assert(db.buildings[x.b], nn + ': нет здания ' + x.b); ph(x.ph); };
+  const pt = (x) => { if (x.p) assert(x.p.length === 3 && Number.isFinite(x.p[0]) && Number.isFinite(x.p[2]) && (x.p[1] === null || Number.isFinite(x.p[1]))); assert([1, 2].includes(x.s)); assert(!x.w || (x.p && x.s === 1), nn + ': точка только с карты вики — это один источник'); if (x.b !== undefined) assert(db.buildings[x.b], nn + ': нет здания ' + x.b); ph(x.ph); };
   for (const k of db.keys) {
     assert(k.door || k.spawn);
     if (k.door) { k.door.pts.forEach(pt); ph(k.door.ph); ph(k.door.in); }

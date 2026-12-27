@@ -1,0 +1,47 @@
+{
+"map":"terminal",
+"title":"Terminal",
+"checked":"2026-12-27",
+"game":"1.4.0.0",
+"buildings":["Административное здание D3","Пирс"],
+"keys":[
+{"k":"6866ad3853330f9b83064cf9","w":"Black Division keycard","wr":"Ключ-карта Black Division","door":{"t":"Открывает проход в административном здании (D3) на локации Терминал.","pts":[{"p":[68.96,-58.73,-156.34],"s":1}],"b":0,"ph":[["Terminal administration building.png","Здание"],["Black Division keycard Lock.png","Дверь"]]}},
+{"k":"6866adbe09b973bf45094339","w":"Pier door key","wr":"Ключ от двери к пирсу","door":{"t":"Открывает здание пирса на Терминале.","pts":[{"p":[-258.76,-59.25,340.88],"s":1}],"b":1,"ph":[["Pier door key door.png","Дверь"]]}}
+],
+"pools":[],
+"docs":[],
+"exits":{},
+"quests":{},
+"photos":{"Black Division keycard Lock.png":{"u":"6/6a/Black_Division_keycard_Lock.png","v":"20251220163244","by":"The3ncy","d":"2025-12-20","w":1920,"h":1080},"Pier door key door.png":{"u":"8/81/Pier_door_key_door.png","v":"20261103181641","by":"Muhawi","d":"2026-11-03","w":2560,"h":1440},"Terminal administration building.png":{"u":"a/af/Terminal_administration_building.png","v":"20260301034951","by":"SniperTheNoodle","d":"2026-03-01","w":1920,"h":1080}},
+"pages":{
+"Black Division keycard":[363079,"2026-10-04"],
+"Map:Terminal":[371548,"2026-12-22"],
+"Pier door key":[337082,"2026-03-03"],
+"Terminal":[372218,"2026-12-26"],
+"ru:Ключ от двери к пирсу":[152578,"2026-11-08"],
+"ru:Ключ-карта Black Division":[150302,"2026-10-04"]
+},
+"report":{
+"keys":2,
+"keysPhoto":2,
+"doors":2,
+"doors2":0,
+"spawnKeys":0,
+"spots":0,
+"spots2":0,
+"spotsPhoto":0,
+"photoNoSpot":0,
+"docs":0,
+"docsPhoto":0,
+"docs2":0,
+"exits":0,
+"exitsPhoto":0,
+"quests":0,
+"questsPhoto":0,
+"zones":1,
+"photos":3,
+"fit":null,
+"missing":[],
+"conflicts":0
+}
+}

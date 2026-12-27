@@ -953,6 +953,7 @@ button.on[data-act=poolDel] { background: var(--accent-soft); border-color: colo
 
 /* экран «Источники» */
 .src-t { width: 100%; border-collapse: collapse; font-size: 13px; } .src-t th { text-align: right; font-weight: 550; color: var(--muted); font-size: 12px; } .src-t td { padding: 6px 0; border-top: 1px solid var(--line); } .src-t td + td { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.src-m > summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; } .src-m > summary h3 { margin: 0; } .src-m[open] > summary { margin-bottom: 10px; } .src-all td { white-space: nowrap; padding-right: 8px; } .src-all td:first-child { white-space: normal; }
 .src-d { margin-top: 10px; } .src-d > summary { cursor: pointer; font-weight: 600; font-size: 13px; } .src-d > div { margin-top: 6px; } .src-ph { max-height: 420px; overflow-y: auto; } .src-ph > div { padding: 3px 0; overflow-wrap: anywhere; }
 
 @media (max-width: 760px) {
@@ -963,3 +964,66 @@ button.on[data-act=poolDel] { background: var(--accent-soft); border-color: colo
 /* четыре вкладки в панели карты: значок только у открытой, иначе подписи не помещаются */
 .ms-head .tabs { padding-right: 4px; } .ms-head .tabs button:not(.on) .i { display: none; }
 #plInfo .row > button { margin-top: 0 !important; } /* у «В маршрут» свой отступ для подсказок на карте */
+
+/* ---------- Карта на телефоне: смотрят мельком и на бегу ---------- */
+.not-m { display: inline-flex; }
+.zoombox .zb-exit { color: #7fdc8a; } .zoombox .only-m.on { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: var(--accent-ink); border-color: transparent; }
+.way { width: 20px; height: 20px; flex: none; fill: #ffd75e; } .way-m { color: #ffd75e; font-size: 17px; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pl-where { display: flex; align-items: center; gap: 7px; margin: 4px 0 6px; font-size: 14px; color: var(--text); }
+.pl-told { margin-top: 5px; font-size: 13px; line-height: 1.4; color: var(--muted); }
+.pl-bar { display: flex; gap: 8px; margin-top: 12px; } .pl-bar:empty { display: none; } .pl-bar button { flex: 1; min-height: 42px; justify-content: center; font-weight: 650; } .pl-bar .primary { flex: 1.5; }
+.pl-pin.done { background: #26402b; color: #7fdc8a; border-color: #7fdc8a; } .pl-pin.on.done { border-color: #fff; }
+.pg-way { position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 11px; background: rgba(8,10,12,.82); pointer-events: none; } .pg-way:empty { display: none; } .pg-way em { font: 650 13px/1 var(--font); color: #fff; }
+.pg:has(.pg-way:not(:empty)) .pg-z { left: auto; right: 58px; }
+.near-bar { display: none; }
+.has-near .near-bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 610; display: flex; gap: 8px; padding: 6px 10px calc(10px + env(safe-area-inset-bottom)); overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-left: 10px; scrollbar-width: none; overscroll-behavior-x: contain; }
+.near-bar::-webkit-scrollbar { display: none; }
+.near-i { flex: 0 0 min(272px, 74vw); min-height: 92px; padding: 0; gap: 0; align-items: stretch; justify-content: flex-start; text-align: left; border-radius: 16px; overflow: hidden; scroll-snap-align: start; background: rgba(14,17,21,.96); border: 1px solid var(--line2); }
+.near-ph { position: relative; flex: 0 0 104px; background: #0a0c0f; } .near-ph img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; } .near-ph.ok img { opacity: 1; }
+.near-ph i { position: absolute; left: 6px; top: 6px; padding: 4px; border-radius: 8px; line-height: 0; background: rgba(8,10,12,.8); color: #ff9c55; }
+.near-t { flex: 1; min-width: 0; padding: 8px 10px; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.near-w { display: flex; align-items: center; gap: 5px; } .near-w .way-m { font-size: 19px; } .near-w em { font: 650 11.5px/1 var(--font); padding: 4px 7px; border-radius: 7px; background: rgba(255,255,255,.1); color: var(--text); white-space: nowrap; }
+.near-t b:not(.way-m) { font-size: 13.5px; line-height: 1.25; font-weight: 650; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.near-t small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.near-q { flex: 0 0 auto; max-width: 96px; flex-direction: column; border-radius: 16px; background: rgba(14,17,21,.96); } .near-q span { max-width: 80px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+@media (max-width: 760px) {
+  .not-m { display: none; } .zoombox .only-m, .pl-title .only-m { display: inline-flex; } #followBtn { display: none; }
+  body.on-map #topbar .gs, body.on-map #topbar #modeSel, body.on-map #topbar::after { display: none; }
+  .floors:not(.open) button:not(.on) { display: none; } .floors .only-m { display: inline-flex; opacity: .7; } .floors.open .only-m { display: none; }
+  #lootBtn { order: 2; } #placesBtn { order: 1; } #layersBtn { order: 3; } .maptools button { order: 4; padding: 0 11px; } .maptools { gap: 6px; }
+  .mapside:has(#pgTrack) .seg { display: none; } .pl-title b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .pl-title small { font-size: 12px; }
+  .pl-bar .pl-two { display: flex; flex: 0 0 62px; flex-direction: column; gap: 2px; padding: 0; } .pl-bar .pl-two small { font-size: 11.5px; color: var(--muted); }
+  .zoombox { gap: 8px; } .zoombox button { width: 52px; height: 52px; border-radius: 15px; } .zoombox .i { width: 24px; height: 24px; }
+  .floors button { min-height: 44px; font-size: 13.5px; padding: 0 13px; }
+  .mapwrap.has-near .zoombox, .mapwrap.has-near:not(.side-open) .zoombox, .mapwrap.has-near .floors { bottom: calc(118px + env(safe-area-inset-bottom)); }
+  body:has(.mapwrap.has-near) #toast { bottom: 178px; }
+  /* открытое место: сверху карта, снизу фото. Остальной текст — прокруткой, кнопки всегда под пальцем */
+  .mapside:has(#pgTrack) { max-height: min(64%, 540px); } .mapside:has(#pgTrack) .ms-head { display: none; }
+  .mapside:has(#pgTrack) .ms-body { padding: 0 12px; }
+  .pl-title .pl-back { width: 44px; height: 44px; justify-content: center; } .pl-title b { font-size: 15.5px; }
+  .pg { margin: 8px -12px 8px; border-radius: 0; border-width: 1px 0; } .pg-s { aspect-ratio: 16 / 8.4; } .pg-s img { object-fit: cover; }
+  .pg-a { width: 48px; height: 48px; } .pg-n { font-size: 14px; }
+  .pl-cap { font-size: 16px; } .pl-told { font-size: 14px; } .pl-where { font-size: 15px; } .pg-way .way { width: 26px; height: 26px; } .pg-way .way-m { font-size: 22px; } .pg-way em { font-size: 14px; }
+  .pl-bar { position: sticky; bottom: 0; z-index: 3; margin: 10px -12px 0; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); background: #0e1115; border-top: 1px solid var(--line); } .pl-bar button { min-height: 54px; font-size: 16px; border-radius: 14px; }
+  .pl-pin { width: 34px; height: 34px; font-size: 15px; } .pl-pin .i { width: 17px; height: 17px; }
+}
+@media (max-width: 760px) { .src-all { font-size: 11.5px; } .src-all th { font-size: 10px; } .src-all td { padding-right: 3px; } }
+
+/* Телефон боком: карта на весь экран, меню — узкой полосой значков, открытое место — справа */
+@media (max-height: 520px) and (min-width: 761px) and (pointer: coarse) {
+  #nav { width: 60px; padding: 8px 6px calc(8px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left)); box-sizing: content-box; scrollbar-width: none; }
+  #nav .logo, #nav .sect, #nav .nav-foot, #nav a .badge { display: none; } #nav a { font-size: 0; justify-content: center; padding: 6px; gap: 0; } #nav a.active::before { display: none; } #nav a .i { width: 38px; height: 38px; padding: 9px; }
+  body.on-map #topbar { display: none; }
+  .not-m, #followBtn { display: none; } .zoombox .only-m, .pl-title .only-m { display: inline-flex; }
+  .maptools, .mapwrap:not(.side-open) .maptools { top: 8px; left: 10px; right: 76px; max-width: none; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .mapwrap.side-open .maptools { right: 366px; }
+  .maptools > * { flex: none; min-height: 42px; } .maptools .t2 { display: none; } .maptools .only-m { display: inline; } .maptools select { width: 118px; }
+  .maptools .hide-m { display: none; }
+  .zoombox, .mapwrap:not(.side-open) .zoombox { top: 8px; right: 10px; gap: 6px; } .mapwrap.side-open .zoombox { display: none; } .zoombox button { width: 50px; height: 50px; justify-content: center; border-radius: 14px; }
+  .floors { left: 10px; bottom: 10px; } .floors button { min-height: 42px; } .floors:not(.open) button:not(.on) { display: none; } .floors .only-m { display: inline-flex; } .mapwrap.has-near .floors { bottom: 112px; }
+  .has-near .near-bar { padding-bottom: 8px; right: 70px; } .near-i { min-height: 84px; flex-basis: 260px; }
+  .mapside { top: 0; right: 0; bottom: 0; width: 356px; border-radius: 18px 0 0 18px; } .mapside:has(#pgTrack) .ms-head, .mapside:has(#pgTrack) .seg { display: none; } .mapside:has(#pgTrack) .ms-body { padding: 8px 12px 0; }
+  .pg { margin: 8px -12px; border-radius: 0; border-width: 1px 0; } .pg-s img { object-fit: cover; }
+  .pl-bar { position: sticky; bottom: 0; z-index: 3; margin: 10px -12px 0; padding: 8px 12px; background: #0e1115; border-top: 1px solid var(--line); } .pl-bar button { min-height: 50px; font-size: 15px; }
+  .pl-bar .pl-two { display: flex; flex: 0 0 62px; flex-direction: column; gap: 2px; padding: 0; }
+  .pl-pin { width: 34px; height: 34px; font-size: 15px; } .map-empty { display: none !important; }
+}

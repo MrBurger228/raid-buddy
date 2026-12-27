@@ -1,5 +1,7 @@
 // Здания: по каким словам в английском тексте вики узнаём дом и как он называется у нас.
 // Порядок важен: берётся первое совпадение. Названия — с русской вики и из самой игры.
+// Третье поле — [x, z, радиус] в координатах игры: по нему точка без описания попадает в своё здание,
+// а описание с названием здания не может достаться точке в другом конце карты.
 module.exports = {
   'streets-of-tarkov': [
     [/shipping container/i, 'Контейнер у LexOs'], [/construction site/i, 'Стройка'],
@@ -14,4 +16,70 @@ module.exports = {
     [/Klimova 14A/i, 'Климова 14А'], [/Klimova 16A/i, 'Климова 16А'], [/ministry of the interior/i, 'Академия МВД'],
     [/real estate agency/i, 'Агентство недвижимости'], [/Cardinal/i, 'ЖК Cardinal'], [/post office/i, 'Почта'], [/Brodion/i, 'Паб Brodion'],
   ],
+  'customs': [
+    [/three-story dorms|room 215/i, 'Общежитие, 3 этажа', [183, 168, 24]], [/two-story dorms|dorm guard desk/i, 'Общежитие, 2 этажа', [231, 147, 20]],
+    [/cars? at the dorms/i, 'Двор общежитий', [207, 175, 6]],
+    [/crane yard to the new gas|security post at|guard building of the crane yard/i, 'Пост охраны кранового двора', [357, -12, 9]],
+    [/new gas station|big gas station|inside the gas station/i, 'Новая заправка', [409, 34, 24]], [/roadblock next to|seat of a white bus/i, 'Блокпост у новой заправки', [417, 2, 10]],
+    [/warehouse #3/i, 'Склад № 3, крановый двор', [408, -93, 20]], [/warehouse #4/i, 'Склад № 4, крановый двор', [333, -67, 22]], [/warehouse #5|shipping yard/i, 'Склад № 5, крановый двор', [472, -67, 22]],
+    [/warehouse #6/i, 'Склад № 6', [567, -68, 34]], [/ZB-1011/i, 'Склад у выхода ZB-1011', [605, -118, 26]], [/warehouse #7/i, 'Склад № 7', [563, -114, 18]],
+    [/warehouse #17|boiler building/i, 'Склад № 17 и котельная', [60, -62, 42]], [/bunkhouse southwest|bunkhouses southwest|guard shack south of the red/i, 'Бытовки у красного склада', [-189, -40, 20]],
+    [/Paradigm|Tarcone Director/i, 'Красный склад Paradigm', [-212, -112, 24]], [/trailer park/i, 'Трейлерный парк', [-222, -218, 40]], [/crossroads/i, 'Перекрёсток', [-331, -91, 12]],
+    [/transmission tower/i, 'Холм с вышкой ЛЭП', [491, 90, 45]], [/checkpoint/i, 'Военный блокпост', [574, -6, 34]], [/reshala's bunkhouse/i, 'Бытовка Решалы', [87, -107, 8]],
+    [/Scav base|ZB-1013/i, 'База Диких, крепость', [201, -132, 24]], [/bus depot/i, 'Бытовки у автобусной станции', [203, 12, 12]], [/construction/i, 'Стройка', [80, -7, 28]],
+    [/train car/i, 'Вагон у западной границы', [487, -139, 8]], [/garage with the number 88/i, 'Гаражи'], [/behind garages/i, 'Кусты за гаражами'], [/campsite/i, 'Палатка у общежитий', [110, 164, 10]],
+  ],
+  'woods': [
+    [/ZB-014/i, 'Бункер ZB-014', [449, 66, 15]], [/Shatun|eastern village/i, 'Убежище Шатуна', [-512, -389, 14]], [/old house/i, 'Старый дом у депо', [-656, 185, 12]],
+    [/sawmill|lumber/i, 'Лесопилка', [25, -5, 70]], [/checkpoint/i, 'Блокпост', [236, -70, 16]], [/RUAF Gate/i, 'Ворота ВС РФ'],
+  ],
+  'factory': [
+    [/next to the office|office area/i, 'Офисы', [21, 39, 16]], [/TerraGroup storage/i, 'Подземный склад TerraGroup', [-20, 44, 8]],
+  ],
+  'interchange': [
+    [/power station/i, 'Подстанция', [-203, -335, 45]], [/Kiba Arms/i, 'Магазин Kiba Arms', [-12, -30, 10]], [/NecrusPharm/i, 'Аптека NecrusPharm', [69, -255, 10]],
+    [/pharmacy/i, 'Аптека на втором этаже', [68, 41, 9]], [/EMERCOM|center mall/i, 'Медпункт EMERCOM', [20, -108, 16]], [/burger spot/i, 'Burger Spot', [-45, 44, 12]],
+    [/Generic/, 'Магазин Generic', [-28, 0, 10]], [/container lot/i, 'Контейнерная площадка', [140, 263, 20]], [/Goshan/i, 'Гипермаркет Goshan', [-115, -45, 60]],
+    [/outside of the IDEA/i, 'Парковка у IDEA', [-15, -327, 30]], [/IDEA/, 'Магазин IDEA', [-34, -235, 50]], [/OLI/, 'Магазин OLI', [30, 130, 75]],
+  ],
+  'reserve': [
+    [/black pawn|East barracks/i, 'Казарма «Чёрная пешка»', [-166, 55, 30]], [/white pawn|South barracks|Eastern barracks area/i, 'Казарма «Белая пешка»', [-108, 94, 24]],
+    [/Black Bishop|School/i, 'Школа «Чёрный слон»', [-138, -14, 24]], [/White Bishop|hospital/i, 'Госпиталь «Белый слон»', [-70, -30, 20]],
+    [/radar station|white queen|\(dome\)|\(Queen\)/i, 'Радар «Белая королева»', [-10, 178, 22]], [/radio tower/i, 'Домик у радиовышки', [-44, 178, 16]],
+    [/underground tunnel system|underground bunker system|bottom of tunnel|connection tunnel/i, 'Подземный бункер'], [/king\b/i, 'Центр управления «Белый король»', [-64, 14, 22]],
+    [/black knight/i, 'Ремзона «Чёрный конь»', [7, -18, 18]], [/white knight|western repair/i, 'Ремзона «Белый конь»', [86, -36, 16]],
+    [/Underground Storage/i, 'Подземные склады', [62, -118, 38]], [/security barrack|Military Barracks/i, 'Казарма охраны', [190, -214, 24]], [/train station/i, 'Вокзал', [161, -149, 40]],
+  ],
+  'shoreline': [
+    [/admin(?:istration)? building|management|theater|small office next to|pool table|north wing/i, 'Санаторий, административный корпус', [-254, -136, 26]],
+    [/west wing|west (?:room )?\d{3}/i, 'Санаторий, западное крыло', [-190, -86, 48]], [/east wing|room 322/i, 'Санаторий, восточное крыло', [-324, -86, 46]],
+    [/in front of the resort/i, 'Санаторий, вход'], [/bunker to the north/i, 'Бункер к северу от санатория', [-179, -208, 14]], [/pavilion/i, 'Беседка у санатория'],
+    [/construction site/i, 'Стройка у виллы'], [/unlocked villa/i, 'Открытая вилла', [138, 124, 24]], [/locked villa|eastern cottage/i, 'Закрытая вилла', [101, 100, 24]],
+    [/house no\. 5/i, 'Западная деревня, дом 5'], [/house no\. 4/i, 'Западная деревня, дом 4'], [/smuggler|northwestern warehouse|northern metal shack/i, 'База контрабандистов', [-638, -215, 60]],
+    [/weather station/i, 'Метеостанция', [-496, 257, 30]], [/power (?:station|plant)|HEP|Voron/i, 'Гидроэлектростанция', [-232, 183, 34]], [/\bpier\b/i, 'Причал и маяк', [-325, 500, 45]],
+    [/marina|boat launch/i, 'Лодочная станция'], [/gas station/i, 'Заправка', [-189, 420, 30]], [/white bus near tank/i, 'Автобус у танка'], [/bus stop in the village/i, 'Деревня'],
+    [/the village|swamp/i, 'Деревня', [400, 150, 80]], [/port garrison/i, 'Портовый гарнизон'],
+  ],
+  'lighthouse': [
+    [/building #1/i, 'Очистные, офис № 1', [45, -640, 24]], [/building #2/i, 'Очистные, офис № 2', [-115, -742, 24]], [/building #3/i, 'Очистные, офис № 3', [-178, -652, 22]],
+    [/blue chalet/i, 'Синее шале', [-95, -58, 48]], [/radar station/i, 'Радарная станция маяка', [355, 549, 20]], [/guard building/i, 'Дом охраны маяка', [332, 505, 26]],
+    [/convenience store/i, 'Магазин у дороги', [-59, -293, 12]], [/Leon/i, 'Убежище Леона', [-76, -294, 8]], [/hillside house/i, 'Дом на склоне', [-147, -243, 14]],
+    [/one of the houses|cabins/i, 'Дачный посёлок', [-300, -316, 25]], [/water treatment plant/i, 'Очистные сооружения'],
+  ],
+  'ground-zero': [
+    [/TerraGroup main building|second floor of the TerraGroup/i, 'Здание TerraGroup', [-30, 30, 50]], [/Tarbank/i, 'Tarbank', [52, 165, 24]], [/underground parking/i, 'Подземная парковка', [107, 51, 25]], [/horse/i, 'Ресторан', [120, 149, 12]],
+  ],
+  'the-lab': [
+    [/arsenal \(?R?2?3?|R23/i, 'Арсенал охраны R23', [-258, -322, 14]], [/containment block|residential unit/i, 'Блок содержания', [-102, -434, 26]], [/recreation area|R11/i, 'Зона отдыха R11', [-221, -343, 24]],
+    [/gym|R15/i, 'Спортзал R15', [-238, -298, 10]], [/cafeteria/i, 'Кафетерий', [-219, -304, 18]], [/administrat/i, 'Административный офис', [-265, -368, 12]],
+    [/O21|manager/i, 'Кабинет управляющего O21', [-168, -343, 13]], [/O13/, 'Кабинет O13', [-157, -393, 8]], [/O22|conference/i, 'Переговорная O22', [-197, -408, 12]],
+    [/G22/, 'Лаборатория G22', [-137, -358, 18]], [/quarantine|G11/i, 'Карантинная зона G11', [-130, -407, 14]], [/G12/, 'Зона испытаний G12', [-128, -345, 14]], [/alarm system/i, 'Пульт сигнализации парковки', [-213, -377, 12]],
+    [/parking|Y11/i, 'Парковка Y11', [-231, -425, 34]], [/O11/, 'Рабочая зона O11', [-172, -345, 40]],
+  ],
+  'the-labyrinth': [
+    [/chamber 1/i, 'Камера 1', [-36, 63, 14]], [/chamber 2/i, 'Камера 2', [2, -34, 16]], [/chamber 3/i, 'Камера 3', [-39, -16, 17]], [/chamber 4/i, 'Камера 4', [21, 60, 9]],
+    [/observation room/i, 'Комната наблюдения', [10, 8, 6]], [/corpse room/i, 'Комната с трупами', [10, -11, 6]],
+  ],
+  'icebreaker': [],
+  'terminal': [[/administration building/i, 'Административное здание D3', [69, -156, 20]], [/pier/i, 'Пирс', [-259, 341, 20]]],
 };

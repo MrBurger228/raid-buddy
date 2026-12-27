@@ -23,6 +23,15 @@ async function api(lang, params) {
     await sleep(wait * 1000);
   }
 }
+// CACHED=1 — не спрашивать у вики, что изменилось: собрать из того, что уже скачано (для отладки самого скрипта)
+async function info(lang, titles) {
+  const mem = store('info_' + lang), list = [...new Set(titles.map(norm))].filter(Boolean);
+  if (process.env.CACHED && list.every((t) => t in mem.data)) return new Map(list.filter((t) => mem.data[t]).map((t) => [t, mem.data[t]]));
+  const got = await query(lang, titles, { prop: 'info' });
+  for (const t of list) { const p = got.get(t); mem.data[t] = p ? { title: p.title, lastrevid: p.lastrevid } : null; }
+  mem.save();
+  return got;
+}
 // Запрос по списку страниц: по 50 штук, с продолжением. Возвращает Map: запрошенное имя -> страница
 async function query(lang, titles, params) {
   const out = new Map(), list = [...new Set(titles.map(norm))].filter(Boolean);
@@ -51,25 +60,25 @@ function store(name) {
 // Тексты страниц: { title, rev, date, text, other } (other — та же страница на другом языке)
 async function pages(lang, titles) {
   const mem = store('pages_' + lang), out = new Map();
-  const info = await query(lang, titles, { prop: 'info' });
-  const fresh = [...info].filter(([, p]) => !mem.data[p.title] || mem.data[p.title].rev !== p.lastrevid).map(([t]) => t);
-  stat.same += info.size - fresh.length; stat.downloaded += fresh.length;
+  const now = await info(lang, titles);
+  const fresh = [...now].filter(([, p]) => !mem.data[p.title] || mem.data[p.title].rev !== p.lastrevid).map(([t]) => t);
+  stat.same += now.size - fresh.length; stat.downloaded += fresh.length;
   const got = fresh.length ? await query(lang, fresh, { prop: 'revisions|langlinks', rvprop: 'content|ids|timestamp', rvslots: 'main', lllang: lang === 'en' ? 'ru' : 'en', lllimit: '500' }) : new Map();
   for (const p of got.values()) {
     const r = p.revisions[0];
     mem.data[p.title] = { title: p.title, rev: r.revid, date: r.timestamp.slice(0, 10), text: r.slots.main.content, other: p.langlinks ? p.langlinks[0].title : null };
   }
   if (fresh.length) mem.save();
-  for (const [t, p] of info) if (mem.data[p.title]) out.set(t, mem.data[p.title]);
+  for (const [t, p] of now) if (mem.data[p.title]) out.set(t, mem.data[p.title]);
   return out;
 }
 
 // Сведения о картинках: адрес, размер, кто загрузил, своя лицензия (если на странице файла она указана)
 async function files(names) {
   const mem = store('files'), out = new Map();
-  const info = await query('en', names.map((n) => 'File:' + n), { prop: 'info' });
-  const fresh = [...info].filter(([, p]) => !mem.data[p.title] || mem.data[p.title].rev !== p.lastrevid).map(([t]) => t);
-  stat.same += info.size - fresh.length; stat.downloaded += fresh.length;
+  const now = await info('en', names.map((n) => 'File:' + n));
+  const fresh = [...now].filter(([, p]) => !mem.data[p.title] || mem.data[p.title].rev !== p.lastrevid).map(([t]) => t);
+  stat.same += now.size - fresh.length; stat.downloaded += fresh.length;
   const got = fresh.length ? await query('en', fresh, { prop: 'imageinfo|revisions', iiprop: 'url|user|size|timestamp|mime', rvprop: 'content|ids', rvslots: 'main' }) : new Map();
   for (const p of got.values()) {
     const i = p.imageinfo && p.imageinfo[0];
@@ -81,7 +90,7 @@ async function files(names) {
     mem.data[p.title] = { rev: p.revisions ? p.revisions[0].revid : 0, u: decodeURIComponent(m[1]), v: m[2], by: i.user, d: i.timestamp.slice(0, 10), w: i.width, h: i.height, ...(lic ? { lic: lic[1].trim() } : {}) };
   }
   if (fresh.length) mem.save();
-  for (const [t, p] of info) if (mem.data[p.title]) { const { rev, ...f } = mem.data[p.title]; out.set(t.slice(5), f); }
+  for (const [t, p] of now) if (mem.data[p.title]) { const { rev, ...f } = mem.data[p.title]; out.set(t.slice(5), f); }
   return out;
 }
 
