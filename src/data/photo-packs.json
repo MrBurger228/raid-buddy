@@ -1,0 +1,84 @@
+{
+ "url": "https://github.com/MrBurger228/raid-buddy/releases/download",
+ "tag": "photos-1",
+ "maps": {
+  "customs": {
+   "f": "photos-customs.zip",
+   "size": 39280439,
+   "sha256": "7992881521aad5da55fa4b5e36a2c5cb50d8a5bb7e6ab4ef52212a655cbd4426",
+   "n": 358
+  },
+  "factory": {
+   "f": "photos-factory.zip",
+   "size": 16424544,
+   "sha256": "cbf15c359560e2fb6c69fec643f8b4ca32280aef8d2242253fa790d2ae7b99ce",
+   "n": 161
+  },
+  "ground-zero": {
+   "f": "photos-ground-zero.zip",
+   "size": 16805195,
+   "sha256": "d3e41fdcb293a0719eec6b8874c22c6ac305e6418c6542dde23ab398a947bc78",
+   "n": 130
+  },
+  "icebreaker": {
+   "f": "photos-icebreaker.zip",
+   "size": 4355566,
+   "sha256": "eb9bcf53eef259439621925fea276bbe5d43903de7d8fd8dcbe45f87ae24fe6d",
+   "n": 68
+  },
+  "interchange": {
+   "f": "photos-interchange.zip",
+   "size": 15780802,
+   "sha256": "61b7adbd6f64301afbc6ddeb89cf3746c626441bcf24ab4b991a2d62adacd194",
+   "n": 164
+  },
+  "lighthouse": {
+   "f": "photos-lighthouse.zip",
+   "size": 27865592,
+   "sha256": "ec7c203098eb205ab0960724cb1f89fbb085e1568e056961163980805b0792fe",
+   "n": 217
+  },
+  "reserve": {
+   "f": "photos-reserve.zip",
+   "size": 36291903,
+   "sha256": "719b19804c164a7911c921a0cd21d71171ad8f04e26a0922f6c6f98f95b54d86",
+   "n": 300
+  },
+  "shoreline": {
+   "f": "photos-shoreline.zip",
+   "size": 44638447,
+   "sha256": "b297fa542d5116ae343b185ed048e7ab00ccf0f62f2b185639214d8f92cae93a",
+   "n": 349
+  },
+  "streets-of-tarkov": {
+   "f": "photos-streets-of-tarkov.zip",
+   "size": 52977053,
+   "sha256": "55fec12f46c73215e818efb5abd63107e1c7080d0bfe51ed14ffe4643d3fda4a",
+   "n": 546
+  },
+  "terminal": {
+   "f": "photos-terminal.zip",
+   "size": 173042,
+   "sha256": "952b437fd4deed8923c7e48ff20ba47ab19f07a66d42b6ce610900a8e0b4c9d3",
+   "n": 3
+  },
+  "the-lab": {
+   "f": "photos-the-lab.zip",
+   "size": 10148860,
+   "sha256": "39f59b63d98eda461ff127a99343949daa9792f82016235f455182b3156de48f",
+   "n": 135
+  },
+  "the-labyrinth": {
+   "f": "photos-the-labyrinth.zip",
+   "size": 5466240,
+   "sha256": "850d7e502d5d5b23717c064ce47bd971ea2783166c867768e7451d0838252d4e",
+   "n": 73
+  },
+  "woods": {
+   "f": "photos-woods.zip",
+   "size": 42543475,
+   "sha256": "d403c2e0c7f564ba2b8f6a24dbefc289c9fb6e18df5840cb33aa9d5b459e7a6e",
+   "n": 237
+  }
+ }
+}

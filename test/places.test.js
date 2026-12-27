@@ -1,7 +1,7 @@
 // База мест с фото: целостность данных, загрузка и хранение фото, совмещение карт, контуры опасных зон.
 const assert = require('assert');
-const fs = require('fs'), os = require('os'), path = require('path');
-const { all, createPhotos, imageType, photoUrl } = require('../src/places');
+const crypto = require('crypto'), fs = require('fs'), os = require('os'), path = require('path');
+const { all, createPhotos, fileOf, imageType, photoUrl } = require('../src/places');
 const { fitMap, dangerZones, zoneDist, inside } = require('../tools/places/geo');
 const { photos, plain } = require('../tools/places/parse');
 
@@ -45,26 +45,42 @@ assert.deepStrictEqual([zoneDist(box, [60, -60], [0, 0, 0]), zoneDist(box, [30, 
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rbp-'));
   const webp = Buffer.from('RIFF\0\0\0\0WEBPVP8 ', 'latin1'), asked = [];
-  let answer = () => new Response(webp);
-  const maps = { m: { photos: { 'A b.png': { u: '1/12/A_b.png', v: '20240101', by: 'x' }, 'bad.png': { u: '1/13/bad.png', v: '1', by: 'x' } } } };
+  // архив из двух фото карты, одного чужого файла и пути наружу
+  const zip = (files) => {
+    const body = [], dirs = []; let at = 0;
+    for (const [n, d] of files) {
+      const h = Buffer.alloc(30), c = Buffer.alloc(46);
+      h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(n.length, 26); c.writeUInt32LE(0x02014b50, 0); c.writeUInt32LE(d.length, 20); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(at, 42);
+      body.push(h, Buffer.from(n), d); dirs.push(c, Buffer.from(n)); at += 30 + n.length + d.length;
+    }
+    const e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(at, 16);
+    return Buffer.concat([...body, ...dirs, e]);
+  };
+  const maps = { m: { photos: { 'A b.png': { u: '1/12/A_b.png', v: '20240101', by: 'x' }, 'c.png': { u: '1/13/c.png', v: '1', by: 'x' }, 'lost.png': { u: '1/14/lost.png', v: '1', by: 'x' } } } };
+  const buf = zip([['20240101_1_12_A_b.png', webp], ['1_1_13_c.png', webp], ['evil.exe', webp], ['../../evil.png', webp]]);
+  const list = { url: 'https://example.com', tag: 'photos-1', maps: { m: { f: 'photos-m.zip', size: buf.length, sha256: crypto.createHash('sha256').update(buf).digest('hex') } } };
+  let answer = () => new Response(buf);
   const get = async (url) => { asked.push(url); return answer(); };
-  let photo = createPhotos(dir, { get, maps });
-  const [a, b] = await Promise.all([photo('A b.png'), photo('A b.png')]);
+  let photo = createPhotos(dir, { get, maps, list });
+  const [a, b] = await Promise.all([photo('A b.png', 'm'), photo('c.png')]);
   assert(a.equals(webp) && b.equals(webp));
-  assert.strictEqual(asked.length, 1, 'одно фото качаем один раз');
+  assert.deepStrictEqual(asked, ['https://example.com/photos-1/photos-m.zip'], 'архив карты качаем один раз');
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['1_1_13_c.png', '20240101_1_12_A_b.png'], 'на диск попадают только фото из базы');
+  assert.strictEqual((await photo.state('m')).saved, false);
   assert.strictEqual(await photo('../../secret'), null, 'чужие имена не принимаются');
   assert.strictEqual(await photo('https://evil.com/x.png'), null);
-  const n0 = asked.length;
-  answer = () => new Response('<title>Just a moment...</title>', { status: 403 });
-  const strict = createPhotos(dir, { get, maps });
-  await assert.rejects(strict('bad.png'), { code: 'photo-blocked' });
-  await assert.rejects(strict('bad.png'), { code: 'photo-blocked' });
-  assert.strictEqual(asked.length, n0 + 1, 'после отказа сервер картинок больше не беспокоим');
-  assert((await strict('A b.png')).equals(webp), 'сохранённое фото видно и после отказа');
-  answer = () => new Response('<html>');
-  await assert.rejects(photo('bad.png'));
-  photo = createPhotos(dir, { get: async () => { throw new Error('нет сети'); }, maps });
+  assert.strictEqual(await photo('lost.png'), null, 'фото нет и в архиве');
+  photo = createPhotos(dir, { get: async () => { throw new Error('нет сети'); }, maps, list });
   assert((await photo('A b.png')).equals(webp), 'без интернета фото берётся с диска');
+  // испорченный архив не принимаем и не качаем заново для каждого фото
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'rbp-'));
+  answer = () => new Response(Buffer.concat([buf, Buffer.from('x')])); asked.length = 0;
+  photo = createPhotos(dir2, { get, maps, list });
+  await assert.rejects(photo('A b.png')); await assert.rejects(photo('c.png'));
+  assert.strictEqual(asked.length, 1); assert.deepStrictEqual(fs.readdirSync(dir2), []);
+  // у каждой карты с фото есть архив
+  const packs = require('../src/data/photo-packs.json');
+  for (const [nn, db] of Object.entries(all())) if (Object.keys(db.photos).length) assert(/^[0-9a-f]{64}$/.test(packs.maps[nn].sha256) && packs.maps[nn].n === new Set(Object.values(db.photos).map(fileOf)).size, nn + ': соберите архивы фото заново (tools/photo-packs.js)');
   assert.strictEqual(imageType(Buffer.from('<html>')), null);
   console.log('Проверка базы мест и фото пройдена');
 })().catch((e) => { console.error(e); process.exit(1); });

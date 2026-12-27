@@ -1027,3 +1027,6 @@ button.on[data-act=poolDel] { background: var(--accent-soft); border-color: colo
   .pl-bar .pl-two { display: flex; flex: 0 0 62px; flex-direction: column; gap: 2px; padding: 0; }
   .pl-pin { width: 34px; height: 34px; font-size: 15px; } .map-empty { display: none !important; }
 }
+
+/* первое фото карты: ждём архив */
+.pg-s[data-wait]:not([data-wait='']):not(.ok):not(.fail)::after, .pv-stage[data-wait]:not([data-wait='']):not(.ok):not(.fail)::after { content: attr(data-wait); position: absolute; left: 0; right: 0; top: calc(50% + 26px); text-align: center; font-size: 13.5px; font-weight: 600; color: var(--text); }

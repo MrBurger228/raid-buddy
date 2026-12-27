@@ -183,12 +183,9 @@ function createHandler(ctx, { requireToken }) {
         const png = await ctx.tile(url.searchParams.get('url'));
         return png ? send(req, res, 200, png, 'image/png', { 'Cache-Control': 'private, max-age=604800' }) : send(req, res, 404, { error: 'нет снимка' });
       }
+      if (p === '/api/photo-state') return send(req, res, 200, await ctx.photo.state(String(url.searchParams.get('m'))));
       if (p === '/api/photo') {
-        let img;
-        try { img = await ctx.photo(url.searchParams.get('f')); } catch (err) {
-          if (err.code !== 'photo-blocked') throw err;
-          return send(req, res, 503, { error: err.message, blocked: true }); // без записи в журнал: фото на карте сотни
-        }
+        const img = await ctx.photo(url.searchParams.get('f'), url.searchParams.get('m'));
         return img ? send(req, res, 200, img, imageType(img), { 'Cache-Control': 'private, max-age=2592000' }) : send(req, res, 404, { error: 'нет такого фото' });
       }
       if (p === '/api/svg') {

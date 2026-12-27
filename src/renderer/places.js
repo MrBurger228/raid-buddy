@@ -91,9 +91,9 @@ const Places = (() => {
   const info = (f) => { for (const m of Object.values(B.places)) if (m.photos[f]) return m.photos[f]; return null; };
   const keyOf = (f) => 'photo:' + info(f).v + ':' + f;
   const cdn = (p) => `https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/${p.u}/revision/latest/scale-to-width-down/1280?cb=${p.v}`;
-  const apiPath = (f) => '/api/photo?f=' + encodeURIComponent(f);
+  const mapNow = () => (B.maps[ui.map.mapId] ? baseName(B.maps[ui.map.mapId].nn) : '');
+  const apiPath = (f) => `/api/photo?m=${mapNow()}&f=${encodeURIComponent(f)}`;
   // Приложение на телефоне: фото берём с компьютера, а без него — прямо с вики, и храним у себя
-  let refused = false; // сервер картинок вики отказал: сами больше не просим, только по касанию
   const failed = async (r) => { const e = await r.json().catch(() => ({})); return Object.assign(new Error('HTTP ' + r.status), { blocked: !!e.blocked || r.status === 403 || r.status === 429 }); };
   async function save(f) {
     const r = await (NET.down ? fetch(cdn(info(f)), { referrerPolicy: 'no-referrer' }) : fetch(NET.url(apiPath(f))));
@@ -114,9 +114,10 @@ const Places = (() => {
     const f = img.dataset.photo, box = img.parentElement;
     if (!f || img.dataset.on) return;
     img.dataset.on = '1'; box.classList.remove('fail');
-    img.onload = () => box.classList.add('ok');
+    pending.add(img); watch();
+    img.onload = () => { pending.delete(img); box.classList.add('ok'); };
     const bad = (e) => {
-      if (e && e.blocked) refused = true;
+      pending.delete(img);
       box.classList.add('fail'); delete img.dataset.on;
       const el = $('.pg-fail', box); if (el) el.innerHTML = failHtml(f, e && e.blocked);
       fillNote();
@@ -124,6 +125,24 @@ const Places = (() => {
     // на компьютере фото грузит сама картинка, поэтому причину отказа спрашиваем отдельно
     img.onerror = (e) => { e.stopPropagation(); if (NET) bad(); else fetch(apiPath(f)).then(async (r) => bad(r.ok ? null : await failed(r)), () => bad()); };
     src(f).then((u) => { img.style.visibility = ''; img.src = u; }, bad);
+  }
+  // Первое фото карты ждёт, пока компьютер скачает архив со всеми её фото: показываем, сколько осталось
+  const pending = new Set();
+  let timer = 0, pack = { map: '', now: null, saved: false, size: 0 };
+  async function askPack() {
+    if (NET && NET.down) return;
+    const map = mapNow(), path = '/api/photo-state?m=' + map;
+    const r = await fetch(NET ? NET.url(path) : path).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    if (!r) return; // на компьютере старая версия программы
+    pack = { map, ...r };
+    const text = pack.now ? `Скачиваю фото карты: ${Math.min(99, Math.round(pack.now.got / pack.now.size * 100))}% из ${mb(pack.now.size)}` : '';
+    for (const img of pending) { if (!img.isConnected) pending.delete(img); else if (img.parentElement) img.parentElement.dataset.wait = text; }
+    fillNote();
+  }
+  const mb = (n) => Math.max(1, Math.round(n / 1e6)) + ' МБ';
+  function watch() {
+    if (timer) return;
+    timer = setInterval(() => { if (!pending.size && !job) { clearInterval(timer); timer = 0; } askPack(); }, 1000);
   }
   const failHtml = (f, blocked) => (blocked
     ? `${ic('image')}<span>Вики не отдаёт фото программам. Его можно посмотреть на сайте</span>`
@@ -137,35 +156,37 @@ const Places = (() => {
   const allSaved = (d) => localStorage.getItem(savedKey(d)) === savedSign(d);
   async function fill(mapId = ui.map.mapId) {
     const d = data(mapId);
-    if (!d || job || refused || allSaved(d) || (NET && NET.down)) return;
-    const list = Object.keys(d.db.photos), me = (job = { map: d.db.map, n: 0, of: list.length });
+    // открыли другую карту — сохраняем её фото, а прежняя докачается, когда к ней вернутся
+    if (!d || mapId !== ui.map.mapId || (job && job.map === d.db.map) || (NET && allSaved(d)) || (NET && NET.down)) return;
+    const list = NET ? Object.keys(d.db.photos) : Object.keys(d.db.photos).slice(0, 1), me = (job = { map: d.db.map, n: 0, of: list.length });
     let bad = 0;
+    watch();
     const have = new Set(NET ? await NET.get('photoList') || [] : []);
     for (const f of list) {
       if (job !== me || (NET && NET.down)) { bad++; break; }
       try {
         if (!NET) await fetch(apiPath(f)).then(async (r) => { if (!r.ok) throw await failed(r); return r.blob(); });
         else if (!have.has(keyOf(f))) { await save(f); have.add(keyOf(f)); await new Promise((r) => setTimeout(r, 60)); }
-      } catch (e) { bad++; if (e.blocked) refused = true; if (refused || bad > 8) break; }
+      } catch (e) { bad++; if (e.blocked || bad > 8) break; }
       me.n++;
       if (me.n % 10 === 0) { if (NET) NET.put('photoList', [...have]); fillNote(); }
     }
     if (NET) await NET.put('photoList', [...have]);
     if (job !== me) return;
     job = null;
-    if (!bad) localStorage.setItem(savedKey(d), savedSign(d));
-    fillNote();
+    if (!bad && NET) localStorage.setItem(savedKey(d), savedSign(d));
+    if (NET) fillNote(); else askPack();
   }
   function fillHtml() {
     const d = data();
     if (!d) return '';
-    const all = Object.keys(d.db.photos).length, where = NET || S.remote ? 'на телефоне' : 'на компьютере';
-    if (allSaved(d)) return `<div class="small good">${ic('circle-check', 'sm')} Все фото этой карты сохранены ${where}: ${all}. Интернет не нужен.</div>`;
-    if (refused) return `<div class="small muted">${ic('info', 'sm')} Сервер картинок вики сейчас не отдаёт фото программам. Уже сохранённые видны, остальные можно открыть на сайте вики.</div>`;
-    if (job && job.map === d.db.map) return `<div class="small muted">${ic('download', 'sm')} Сохраняю фото: ${job.n} из ${job.of}</div><div class="bar" style="margin-top:6px"><div style="width:${job.n / job.of * 100}%"></div></div>`;
+    const all = Object.keys(d.db.photos).length, own = !NET && !S.remote, here = pack.map === d.db.map, bar = (k) => `<div class="bar" style="margin-top:6px"><div style="width:${k * 100}%"></div></div>`;
+    if (NET ? allSaved(d) : here && pack.saved) return `<div class="small good">${ic('circle-check', 'sm')} Все фото этой карты сохранены ${own ? 'на компьютере' : NET ? 'на телефоне' : 'на компьютере'}: ${all}.${own || NET ? ' Интернет не нужен.' : ''}</div>`;
+    if (here && pack.now) return `<div class="small muted">${ic('download', 'sm')} ${own ? 'Скачиваю' : 'Компьютер скачивает'} фото карты: ${mb(pack.now.got)} из ${mb(pack.now.size)}</div>${bar(pack.now.got / pack.now.size)}`;
+    if (NET && job && job.map === d.db.map) return `<div class="small muted">${ic('download', 'sm')} Сохраняю фото на телефон: ${job.n} из ${job.of}</div>${bar(job.n / job.of)}`;
     if (NET) return `<div class="small muted">${ic('info', 'sm')} Фото сохраняются на телефон сами, когда включён компьютер. Уже открытые видны и без интернета.</div>`;
     if (S.remote) return '';
-    return `<button class="small" data-act="plSave">${ic('download', 'sm')} Скачать все фото карты: ${all}, около ${Math.round(all * 0.1)} МБ</button><div class="muted small" style="margin-top:6px">Уже открытые фото сохраняются сами и видны без интернета.</div>`;
+    return `<button class="small" data-act="plSave">${ic('download', 'sm')} Скачать все фото карты: ${all}${here && pack.size ? ', ' + mb(pack.size) : ''}</button><div class="muted small" style="margin-top:6px">Они скачаются и сами, когда вы откроете первое фото. Дальше интернет не нужен.</div>`;
   }
   const fillNote = () => { const el = $('#plFill'); if (el) el.innerHTML = fillHtml(); };
 
@@ -402,7 +423,7 @@ const Places = (() => {
     const body = $('#sideBody'); if (body && ui.map.tab === 'places') body.scrollTop = 0;
   }
   // Другая карта: прежняя карточка к ней не относится
-  function reset(mapId) { if (!cache || cache.id !== mapId) Object.assign(st, { group: null, entry: null, i: 0, first: null, near: false }); data(mapId); renderPane(); if (NET) setTimeout(() => fill(mapId), 4000); }
+  function reset(mapId) { if (!cache || cache.id !== mapId) Object.assign(st, { group: null, entry: null, i: 0, first: null, near: false }); data(mapId); renderPane(); askPack(); if (NET) setTimeout(() => fill(mapId), 4000); }
 
   const has = (id) => { const d = data(); return !!d && d.entries.has(id); };
   // Кнопка в подсказке обычной метки
@@ -509,7 +530,7 @@ const Places = (() => {
     </div><div class="grid" style="align-content:start">
       <div class="card"><h3>Откуда данные</h3><div class="list">
         ${src('tarkov.dev', 'https://tarkov.dev', 'Координаты дверей, предметов, выходов, контейнеров и целей квестов, цены.', 'Открытые данные сообщества, взяты из файлов игры. Часть описаний они сами берут с вики, поэтому совпадение текста вторым источником не считаем, только совпадение координат.')}
-        ${src('Escape from Tarkov Wiki', 'https://escapefromtarkov.fandom.com', 'Фото, описания мест, что открывает ключ, отметки на интерактивной карте.', 'Тексты: CC BY-NC-SA 3.0. Снимки сделаны в игре, права на неё у Battlestate Games.')}
+        ${src('Escape from Tarkov Wiki', 'https://escapefromtarkov.fandom.com', 'Фото, описания мест, что открывает ключ, отметки на интерактивной карте.', 'Источник всех фото — Escape from Tarkov Wiki и её участники. Тексты: CC BY-NC-SA 3.0. Снимки сделаны в игре, права на неё у Battlestate Games.')}
         ${src('tarkov-dev-svg-maps', 'https://github.com/the-hideout/tarkov-dev-svg-maps', 'Нарисованные схемы карт и точные контуры опасных зон. Авторы: Shebuka и участники.', 'CC BY-NC-SA 4.0.')}
         ${src('Single Player Tarkov', 'https://github.com/sp-tarkov/server-csharp', 'Как часто контейнеры стоят на своих местах.', 'CC BY-NC-SA 4.0.')}
       </div></div>
@@ -521,7 +542,7 @@ const Places = (() => {
         <div>${chip('warn', 'triangle-alert', 'Источники расходятся')} Показываем оба варианта, а не выбираем за вас.</div></div></div>
       <div class="card"><h3>Авторы фото</h3><div class="small">Снимки загрузили участники вики:</div>
         <div class="row" style="margin-top:8px">${Object.entries(authors).sort((a, b) => b[1] - a[1]).map(([n, c]) => `<span class="pill">${link(WIKI.en + 'User:' + encodeURIComponent(n.replace(/ /g, '_')), esc(n))} <span class="muted">${c}</span></span>`).join('')}</div>
-        <div class="muted small" style="margin-top:10px">Фото не входят в программу. Она берёт их с вики, когда вы открываете место, и дальше хранит у вас.</div></div>
+        <div class="muted small" style="margin-top:10px">Фото не входят в программу. Когда вы открываете первое фото карты, она скачивает архив этой карты со страницы проекта на GitHub и хранит его у вас.</div></div>
     </div></div>`;
   }
   // Полный список фото длинный — строим, только когда его раскрыли

@@ -54,7 +54,8 @@ const ctx = {
   version: process.env.VERSION || 'dev',
   state: ({ remote } = {}) => ({ squad, settings, progress, raid, status: devStatus(), logs: ['тест'], version: process.env.VERSION || 'dev', remote: remote || !!process.env.REMOTE }),
   patchProgress: (b) => { applyOps(progress, b.ops); broadcast('progress', { progress }); return { ok: true, progress }; },
-  photo: createPhotos(path.join(require('os').tmpdir(), 'rb-devcache', 'photos')),
+  // PHOTOS=папка — архивы фото с диска вместо GitHub (см. tools/photo-packs.js)
+  photo: createPhotos(process.env.PHOTOS_DIR || path.join(require('os').tmpdir(), 'rb-devcache', 'photos'), process.env.PHOTOS ? { get: async (u) => new Response((async function* () { for await (const x of require('fs').createReadStream(path.join(process.env.PHOTOS, path.basename(u)))) { yield x; await new Promise((r) => setTimeout(r, 8)); } })()) } : {}),
   tile: createTiles(path.join(require('os').tmpdir(), 'rb-devcache', 'tiles')),
   patchSettings: async (b) => { Object.assign(settings, b); return { ok: true, settings }; },
   refresh: async () => {},
