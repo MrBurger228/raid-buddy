@@ -1,6 +1,12 @@
-**What's new in 1.8.4**
+**What's new in 1.8.6**
 
-The map no longer stutters when you zoom in close, and every building on Streets of Tarkov now sits where its loot, doors and your position are.
+Floors are now correct on Streets of Tarkov: your position and every point land on the floor they are really on. Small floor mistakes on Customs, Ground Zero, Factory, Reserve and Shoreline are fixed too.
+
+**Что нового в 1.8.6**
+
+- **Этажи на Улицах Таркова определяются верно.** Раньше 2, 3 и даже 4 этаж многих домов считались «Землёй»: в данных карты высота этажей одна на весь город, а дома стоят на разной высоте. Теперь у каждого дома свои высоты, и по ним ставятся и точки, и ваша позиция.
+- Исправлены отдельные места на Таможне, Эпицентре, Заводе и Резерве.
+- На Берегу холмы вокруг санатория больше не считаются 2 и 3 этажом.
 
 **Что нового в 1.8.4**
 

@@ -130,3 +130,4 @@ require('./squad.test');
 require('./loot.test');
 require('./places.test');
 require('./align.test');
+require('./floors.test');
