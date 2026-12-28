@@ -4,10 +4,11 @@
 
    Оси — как на экране, в метрах: X вправо, Y вниз (на картах с поворотом 180° это −x и z игры).
    x, y — узлы [место, сдвиг]: между узлами сдвиг меняется плавно.
+   fields (align-fields.js) — сетка сдвигов для карт, где каждый дом нарисован со своей ошибкой: своя в каждом месте.
    geo — отпечаток рисунка, для которого измерена поправка. Схему на сайте перерисовали — поправка не применяется. */
 'use strict';
 
-const MapAlign = (() => {
+const MapAlign = ((FIELDS) => {
   const FIX = {
     customs: { geo: '73ba9e11', x: [[-705.6, -0.49], [366.2, 0.99]], y: [[-305.7, -1.08], [236, -0.08]] },
     'ground-zero': { geo: 'a21f7be5', x: [[-249.1, -0.55], [99.4, 0.24]], y: [[-124.2, -0.73], [364.3, 0.85]] },
@@ -32,8 +33,27 @@ const MapAlign = (() => {
     for (let i = 0; i < all.length; i++) h = Math.imul(h ^ all.charCodeAt(i), 0x01000193);
     return (h >>> 0).toString(16).padStart(8, '0');
   }
+  // Сетка сдвигов: w × h узлов через step метров, в каждом пара чисел (вправо, вниз) по 0,1 м
+  function unpack(k) {
+    const raw = atob(k.data), v = new Int8Array(raw.length);
+    for (let i = 0; i < v.length; i++) v[i] = raw.charCodeAt(i);
+    return { ...k, v };
+  }
+  const ready = {};
+  const field = (nn) => (Object.hasOwn(FIELDS, nn) ? ready[nn] || (ready[nn] = unpack(FIELDS[nn])) : null);
+  // Сдвиг в точке экрана (X, Y): между узлами сетки меняется плавно, за краем — как на краю
+  function fieldShift(k, X, Y) {
+    const u = Math.max(0, Math.min(k.w - 1.001, (X - k.x) / k.step)), w = Math.max(0, Math.min(k.h - 1.001, (Y - k.y) / k.step)), i = Math.floor(u), j = Math.floor(w), a = u - i, b = w - j;
+    const at = (o) => { const p = (j * k.w + i) * 2 + o, q = p + k.w * 2; return ((k.v[p] * (1 - a) + k.v[p + 2] * a) * (1 - b) + (k.v[q] * (1 - a) + k.v[q + 2] * a) * b) / 10; };
+    return [at(0), at(1)];
+  }
   const base = (nn) => String(nn).replace(/^night-|-21$/g, ''); // у ночной и начальной версии карты та же схема
-  const find = (nn, svg) => { const f = Object.hasOwn(FIX, base(nn)) ? FIX[base(nn)] : null; return f && f.geo === print(svg) ? f : null; };
+  function find(nn, svg) {
+    const id = base(nn), fix = Object.hasOwn(FIX, id) ? FIX[id] : null, grid = field(id);
+    if (!fix && !grid) return null;
+    const geo = print(svg), f = { ...(fix && fix.geo === geo ? fix : null), ...(grid && grid.geo === geo ? { field: grid } : null) };
+    return Object.keys(f).length ? f : null;
+  }
 
   // Сдвиг в месте v. За крайними узлами — как у крайнего, кроме прямой из двух узлов: она продолжается
   function shift(knots, v) {
@@ -61,35 +81,47 @@ const MapAlign = (() => {
   // Те же границы в координатах игры — для Leaflet
   const area = (f, rot) => [toGame(f.x, f.y, rot), toGame(f.x1, f.y1, rot)];
 
-  // Перенести линию: fx и fy переводят x и y по отдельности, поэтому прямые вдоль осей остаются прямыми
-  function warpPath(d, fx, fy) {
+  // Перенести линию: to переводит точку рисунка [x, y] → [x, y]. Прямые вдоль осей записываем коротко, если они такими остались
+  function warpPath(d, to) {
     const COUNT = { M: 2, L: 2, T: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, A: 7, Z: 0 }, out = [], r = (v) => +v.toFixed(3);
-    let x = 0, y = 0, sx = 0, sy = 0;
+    let x = 0, y = 0, sx = 0, sy = 0, last = null; // last — где закончилась прошлая линия на новом рисунке
+    const put = (px, py) => to(px, py).map(r);
     for (const [, c, args] of d.matchAll(/([a-zA-Z])([^a-zA-Z]*(?:e[-+]?\d[^a-zA-Z]*)*)/g)) {
       const C = c.toUpperCase(), n = COUNT[C], rel = c !== C;
       if (n === undefined) return d;
-      if (!n) { out.push('Z'); x = sx; y = sy; continue; }
+      if (!n) { out.push('Z'); x = sx; y = sy; last = put(x, y); continue; }
       // у дуги флаги бывают слитно («a1 1 0 01.5 2») — читаем их по одному знаку
       const v = [], num = /\s*,?\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)/iy, flag = /\s*,?\s*([01])/y;
       for (let at = 0; ;) { const re = C === 'A' && (v.length % 7 === 3 || v.length % 7 === 4) ? flag : num; re.lastIndex = at; const m = re.exec(args); if (!m) break; v.push(+m[1]); at = re.lastIndex; }
       if (!v.length || v.length % n) return d; // непонятная запись — оставляем линию как была
       for (let i = 0; i < v.length; i += n) {
         const a = v.slice(i, i + n), bx = rel ? x : 0, by = rel ? y : 0;
-        if (C === 'H') { x = bx + a[0]; out.push('H' + r(fx(x))); } else if (C === 'V') { y = by + a[0]; out.push('V' + r(fy(y))); }
-        else if (C === 'A') { x = bx + a[5]; y = by + a[6]; out.push('A' + [...a.slice(0, 5), r(fx(x)), r(fy(y))].join(' ')); }
+        if (C === 'H' || C === 'V') {
+          if (C === 'H') x = bx + a[0]; else y = by + a[0];
+          const q = put(x, y);
+          out.push(q[1] === last[1] ? 'H' + q[0] : q[0] === last[0] ? 'V' + q[1] : 'L' + q.join(' '));
+          last = q;
+        }
+        else if (C === 'A') { x = bx + a[5]; y = by + a[6]; last = put(x, y); out.push('A' + [...a.slice(0, 5), ...last].join(' ')); }
         else {
-          const p = a.map((k, j) => (j % 2 ? by : bx) + k);
+          const p = a.map((k, j) => (j % 2 ? by : bx) + k), q = [];
           x = p[n - 2]; y = p[n - 1];
-          out.push((C === 'M' && i ? 'L' : C) + p.map((k, j) => r(j % 2 ? fy(k) : fx(k))).join(' '));
+          for (let j = 0; j < n; j += 2) q.push(...(last = put(p[j], p[j + 1])));
+          out.push((C === 'M' && i ? 'L' : C) + q.join(' '));
           if (C === 'M' && !i) { sx = x; sy = y; }
         }
       }
     }
     return out.join('');
   }
-  // Перевод единиц рисунка для этажа со своей поправкой
-  function warps(f, vb, k) {
-    return [(u) => u + shift(k.x, f.x + (u - vb[0]) * f.sx) / f.sx, (v) => v + shift(k.y, f.y + (v - vb[1]) * f.sy) / f.sy];
+  // Перевод точек рисунка для группы id: у неё своя поправка (floors) или общая сетка (field). null — двигать нечего
+  function mover(fix, f, vb, id) {
+    const k = fix && fix.floors && fix.floors[id], g = fix && fix.field;
+    if (!k && !g) return null;
+    return (u, v) => {
+      const X = f.x + (u - vb[0]) * f.sx, Y = f.y + (v - vb[1]) * f.sy, [dx, dy] = k ? [shift(k.x, X), shift(k.y, Y)] : fieldShift(g, X, Y);
+      return [u + dx / f.sx, v + dy / f.sy];
+    };
   }
 
   // Настройки карты с уточнённой привязкой снимка
@@ -98,7 +130,7 @@ const MapAlign = (() => {
     return t && String(cfg.tilePath).includes(t.path) && String(cfg.transform) === String(t.was) ? { ...cfg, transform: t.now } : cfg;
   }
 
-  return { FIX, print, find, shift, toScreen, toGame, frame, area, warpPath, warps, config };
-})();
+  return { FIX, print, find, shift, toScreen, toGame, frame, area, warpPath, fieldShift, mover, config };
+})(typeof module !== 'undefined' ? require('./align-fields') : MapAlignFields);
 
 if (typeof module !== 'undefined') module.exports = MapAlign;

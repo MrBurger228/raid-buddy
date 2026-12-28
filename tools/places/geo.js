@@ -241,15 +241,15 @@ const r1 = (v) => Math.round(v * 10) / 10;
 function dangerZones(svg, bounds, rotation, map) {
   if (rotation !== 180) return /class="danger(?:_small)?"/.test(svg) ? null : [];
   const box = /viewBox="([^"]+)"/.exec(svg)[1].trim().split(/[\s,]+/).map(Number), out = [];
-  const fix = MapAlign.find(map, svg), f = MapAlign.frame(bounds, rotation, box, fix), ground = fix && fix.floors && fix.floors.Ground_Level;
-  const [fx, fy] = ground ? MapAlign.warps(f, box, ground) : [(v) => v, (v) => v];
+  const fix = MapAlign.find(map, svg), f = MapAlign.frame(bounds, rotation, box, fix);
+  const to = MapAlign.mover(fix, f, box, 'Ground_Level') || ((x, y) => [x, y]);
   for (const m of svg.matchAll(/<g\b[^>]*class="danger(?:_small)?"[^>]*>([\s\S]*?)<\/g>/g)) {
     const id = (/id="([^"]+)"/.exec(m[0]) || [])[1] || '';
     if (/transform=/.test(m[0])) throw new Error(`зона ${id}: transform не поддержан`);
     const kind = /snip/i.test(id) ? 'sniper' : /mine/i.test(id) ? 'minefield' : 'danger';
     for (const p of m[1].matchAll(/<path\b[^>]*?\sd="([^"]+)"/g)) for (const poly of flatten(p[1])) {
       const o = [];
-      for (const [px, py] of poly) { const q = MapAlign.toGame(f.x + (fx(px) - box[0]) * f.sx, f.y + (fy(py) - box[1]) * f.sy, rotation).map(r1); const l = o[o.length - 1]; if (!l || dist(l, q) > 0.4) o.push(q); }
+      for (const [px, py] of poly) { const [x, y] = to(px, py), q = MapAlign.toGame(f.x + (x - box[0]) * f.sx, f.y + (y - box[1]) * f.sy, rotation).map(r1); const l = o[o.length - 1]; if (!l || dist(l, q) > 0.4) o.push(q); }
       if (o.length > 2) out.push({ t: kind, o });
     }
   }

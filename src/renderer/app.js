@@ -363,16 +363,78 @@ const MapView = (() => {
 
   // ---- схема карты ----
   // Раньше SVG вставлялся в страницу живьём: тысячи фигур с фильтром цвета перерисовывались при движении карты.
-  // Теперь схема — одна картинка: браузер рисует её в стороне от интерфейса, а при сдвиге просто двигает.
+  // Теперь схема — картинка: браузер рисует её в стороне от интерфейса, а при сдвиге просто двигает.
   // Под ней лежит небольшая заранее нарисованная копия, чтобы при быстром движении не было пустых мест.
   const LITE = L.Browser.mobile;
-  // Leaflet меняет размер картинки на каждом кадре, пока карту масштабируют двумя пальцами, и схема каждый раз рисуется
-  // заново. Пока пальцы на экране, растягиваем готовую картинку, а чёткую рисуем один раз, когда их отпустили.
-  const SchemaOverlay = L.SVGOverlay.extend({
-    getEvents() { return { zoom: this._stretch, zoomend: this._reset, viewreset: this._reset, ...(this._zoomAnimated ? { zoomanim: this._animateZoom } : {}) }; },
-    _reset() { this._drawn = map.getZoom(); L.SVGOverlay.prototype._reset.call(this); },
-    _stretch() { const at = L.bounds(map.latLngToLayerPoint(this._bounds.getNorthWest()), map.latLngToLayerPoint(this._bounds.getSouthEast())); L.DomUtil.setTransform(this._image, at.min, map.getZoomScale(map.getZoom(), this._drawn)); },
-    _animateZoom(e) { L.DomUtil.setTransform(this._image, map._latLngBoundsToNewLayerBounds(this._bounds, e.zoom, e.center).min, map.getZoomScale(e.zoom, this._drawn)); },
+  // Место слоя: левый верхний угол и масштаб. Сам слой не меняет размер никогда, его только двигает и растягивает
+  // видеокарта — и пока карту масштабируют двумя пальцами, и при самом сильном приближении.
+  const SchemaLayer = L.Layer.extend({
+    getEvents() { return { zoom: this._place, viewreset: this._place, ...(this._zoomAnimated ? { zoomanim: this._animate } : {}) }; },
+    onAdd() {
+      this._el.classList.add('schema-img', this._zoomAnimated ? 'leaflet-zoom-animated' : 'leaflet-zoom-hide');
+      this.getPane().appendChild(this._el);
+      this._place();
+    },
+    onRemove() { this._el.remove(); },
+    _put(a, b) { this._el.style.transform = `translate3d(${a.x}px,${a.y}px,0) scale(${(b.x - a.x) / this._w},${(b.y - a.y) / this._h})`; },
+    _place() {
+      if (!this._at) return;
+      const b = L.bounds(map.latLngToLayerPoint(this._at.getNorthWest()), map.latLngToLayerPoint(this._at.getSouthEast())); // карты повёрнуты: северо-запад бывает и справа внизу
+      this._put(b.min, b.max);
+    },
+    _animate(e) { if (!this._at) return; const b = map._latLngBoundsToNewLayerBounds(this._at, e.zoom, e.center); this._put(b.min, b.max); },
+  });
+  const SchemaBase = SchemaLayer.extend({
+    options: { pane: 'schemaBase' },
+    initialize(canvas, area) { this._el = canvas; this._at = area; this._w = canvas.width; this._h = canvas.height; },
+  });
+  // Чёткая схема: рисуем только то, что видно на экране, с запасом по краям. Раньше это была одна картинка размером
+  // со всю карту: при сильном приближении 30 на 40 тысяч точек, и телефон рисовал её заново кусок за куском.
+  // Рисует браузер в отдельном потоке; пока новый кусок не готов, на экране остаются старый и копия под ним.
+  const SchemaSharp = SchemaLayer.extend({
+    options: { pane: 'schema' },
+    initialize(img, area, ready) { this._img = img; this._area = area; this._ready = ready; this._el = document.createElement('canvas'); this._w = this._h = 1; },
+    getEvents() { return { ...SchemaLayer.prototype.getEvents.call(this), move: this._check, moveend: this._check, zoomend: this._check, resize: this._check }; },
+    onAdd() { SchemaLayer.prototype.onAdd.call(this); this._check(); },
+    onRemove() { SchemaLayer.prototype.onRemove.call(this); this._gone = true; this._el.width = this._el.height = 0; },
+    _view(pad) { const s = map.getSize(), o = map.getPixelOrigin().add(map.containerPointToLayerPoint([0, 0])); return L.bounds(o.subtract(s.multiplyBy(pad)), o.add(s.multiplyBy(1 + pad))); },
+    // хватает ли нарисованного: на ходу с небольшим запасом, чтобы новый кусок был готов раньше, чем закончится старый
+    _enough(pad) {
+      if (!this._drawn || this._drawn.z !== map.getZoom()) return false;
+      const all = this._full(), v = this._view(pad), d = this._drawn.box;
+      return d.min.x <= Math.max(v.min.x, all.min.x) + 1 && d.min.y <= Math.max(v.min.y, all.min.y) + 1 && d.max.x >= Math.min(v.max.x, all.max.x) - 1 && d.max.y >= Math.min(v.max.y, all.max.y) - 1;
+    },
+    _done() { if (this._ready) { this._ready(); this._ready = null; } },
+    _full() { const z = map.getZoom(); return L.bounds(map.project(this._area.getNorthWest(), z), map.project(this._area.getSouthEast(), z)); },
+    _check(e) {
+      const zooming = map._animatingZoom || (map.touchZoom && map.touchZoom._zooming) || (e && e.type === 'move' && this._drawn && this._drawn.z !== map.getZoom());
+      if (this._gone || this._busy || zooming || this._enough(0.12)) return;
+      const z = map.getZoom(), all = this._full(), size = all.getSize(), v = this._view(LITE ? 0.45 : 0.3), img = this._img;
+      const kx = img.naturalWidth / size.x, ky = img.naturalHeight / size.y;
+      // кусок берём по целым точкам рисунка, иначе он встанет со сдвигом
+      const x0 = Math.max(0, Math.floor((v.min.x - all.min.x) * kx)), x1 = Math.min(img.naturalWidth, Math.ceil((v.max.x - all.min.x) * kx));
+      const y0 = Math.max(0, Math.floor((v.min.y - all.min.y) * ky)), y1 = Math.min(img.naturalHeight, Math.ceil((v.max.y - all.min.y) * ky));
+      if (x1 <= x0 || y1 <= y0) return this._done(); // схемы на экране нет
+      const w = (x1 - x0) / kx, h = (y1 - y0) / ky, dpr = window.devicePixelRatio || 1;
+      const q = Math.min(LITE ? Math.min(dpr, 2) : dpr, Math.sqrt(16e6 / (w * h)));
+      const box = L.bounds([all.min.x + x0 / kx, all.min.y + y0 / ky], [all.min.x + x1 / kx, all.min.y + y1 / ky]);
+      this._busy = true;
+      const part = [x0, y0, x1 - x0, y1 - y0], W = Math.max(1, Math.round(w * q)), H = Math.max(1, Math.round(h * q));
+      createImageBitmap(img, ...part, { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' }).catch(() => {
+        const c = new OffscreenCanvas(W, H); // старый браузер не умеет рисовать схему в отдельном потоке
+        c.getContext('2d').drawImage(img, ...part, 0, 0, W, H);
+        return c.transferToImageBitmap();
+      }).then((bmp) => {
+        this._busy = false;
+        if (this._gone || !map) return bmp.close();
+        this._w = this._el.width = bmp.width; this._h = this._el.height = bmp.height;
+        this._el.getContext('bitmaprenderer').transferFromImageBitmap(bmp);
+        this._drawn = { z, box };
+        this._at = L.latLngBounds(map.unproject(box.min, z), map.unproject(box.max, z));
+        if (!map._animatingZoom) { this._place(); this._check(); }
+        this._done();
+      }, () => { this._busy = false; });
+    },
   });
   if (LITE) L.Marker.include({
     // Leaflet кладёт каждую метку отдельным слоем видеокарты — на карте их под сотню. Без «3d» они лежат в одном.
@@ -409,6 +471,8 @@ const MapView = (() => {
     const l = 0.213 * r + 0.715 * g + 0.072 * b;
     return '#' + [r, g, b].map((v) => clampByte((l + (v - l) * s) * k).toString(16).padStart(2, '0')).join('');
   }
+  const svgUrl = (root) => URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(root)], { type: 'image/svg+xml' }));
+  const loadImage = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
   class Schema {
     constructor(text, keep, nn, bounds) {
       this.doc = new DOMParser().parseFromString(text.replace(/(fill|stroke|stop-color|color)(\s*[:=]\s*["']?\s*)(#[0-9a-f]{6}|#[0-9a-f]{3})(?![0-9a-f])/gi, (m, p, eq, c) => p + eq + calm(c)), 'image/svg+xml').documentElement;
@@ -418,41 +482,64 @@ const MapView = (() => {
       // схема нарисована от руки: ставим её туда, где это место в игре (align.js)
       const rot = cfg.coordinateRotation, fix = MapAlign.find(nn, text), f = MapAlign.frame(bounds, rot, this.vb, fix);
       this.area = getBounds(MapAlign.area(f, rot));
-      for (const [id, knots] of Object.entries((fix && fix.floors) || {})) {
-        const [fx, fy] = MapAlign.warps(f, this.vb, knots);
-        for (const p of this.doc.querySelectorAll(`#${id} path`)) p.setAttribute('d', MapAlign.warpPath(p.getAttribute('d'), fx, fy));
+      for (const g of this.doc.children) {
+        const to = MapAlign.mover(fix, f, this.vb, g.id);
+        if (!to) continue;
+        for (const p of g.querySelectorAll('path')) p.setAttribute('d', MapAlign.warpPath(p.getAttribute('d'), to));
+        for (const c of g.querySelectorAll('circle')) { const [x, y] = to(+c.getAttribute('cx'), +c.getAttribute('cy')); c.setAttribute('cx', x); c.setAttribute('cy', y); }
       }
     }
     // Адрес картинки для этажа (floor — id группы в SVG или null); faded — земля приглушена
-    url(floor, faded) {
+    async url(floor, faded) {
       const key = floor + '|' + faded;
       if (this.images[key]) return this.images[key];
       const root = this.doc.cloneNode(true);
-      root.setAttribute('viewBox', this.vb.join(' ')); root.setAttribute('width', this.vb[2]); root.setAttribute('height', this.vb[3]); root.setAttribute('preserveAspectRatio', 'none');
+      root.setAttribute('viewBox', this.vb.join(' ')); root.setAttribute('width', Math.round(this.vb[2] * 8)); root.setAttribute('height', Math.round(this.vb[3] * 8)); root.setAttribute('preserveAspectRatio', 'none');
       for (const g of [...root.children]) {
         if (g.nodeName !== 'g' || !g.id) continue;
         const base = g.id === this.keep || g.getAttribute('data-keep-with-group') === this.keep;
         if (!base && g.id !== floor) g.remove();
         else if (base && faded) g.style.opacity = '.3';
       }
-      return (this.images[key] = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(root)], { type: 'image/svg+xml' })));
+      await this.shade(root);
+      return (this.images[key] = svgUrl(root));
     }
-    setFloor(floor, faded) {
-      const img = new Image(), key = (this.key = floor + '|' + faded);
-      img.className = 'schema-img'; img.alt = '';
-      img.onload = () => {
-        if (!map || schema !== this || this.key !== key) return;
-        const side = LITE ? 1200 : 2000, k = side / Math.max(this.vb[2], this.vb[3]);
-        const c = document.createElement('canvas');
-        c.width = Math.round(this.vb[2] * k); c.height = Math.round(this.vb[3] * k); c.className = 'schema-img';
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-        const old = this.over;
-        this.over = [new SchemaOverlay(c, this.area, { pane: 'schemaBase' }).addTo(map), new SchemaOverlay(img, this.area, { pane: 'schema' }).addTo(map)];
-        old.forEach((o) => o.remove());
+    // Тень под домами. Размытие из файла схемы занимает почти всё время рисования (при сильном приближении в 20 раз
+    // дольше самой схемы), поэтому размываем один раз в небольшую картинку и подкладываем её под дом.
+    async shade(root) {
+      for (const g of root.querySelectorAll('g.shadow')) {
+        const key = 'shade|' + g.id;
+        if (!this.images[key]) {
+          const only = root.cloneNode(false), body = g.cloneNode(true), k = 1600 / Math.max(this.vb[2], this.vb[3]);
+          body.removeAttribute('class'); body.removeAttribute('style'); body.removeAttribute('transform');
+          only.append(...[...root.children].filter((x) => x.nodeName === 'style' || x.nodeName === 'defs').map((x) => x.cloneNode(true)), body);
+          const c = new OffscreenCanvas(Math.round(this.vb[2] * k), Math.round(this.vb[3] * k)), t = c.getContext('2d'), src = svgUrl(only);
+          t.filter = `brightness(0) blur(${2 * k}px)`;
+          try { t.drawImage(await loadImage(src), 0, 0, c.width, c.height); } finally { URL.revokeObjectURL(src); }
+          const blob = await c.convertToBlob();
+          this.images[key] = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
+        }
+        const im = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+        for (const [a, v] of Object.entries({ x: this.vb[0], y: this.vb[1], width: this.vb[2], height: this.vb[3], preserveAspectRatio: 'none', href: this.images[key] })) im.setAttribute(a, v);
+        g.prepend(im);
+        g.classList.remove('shadow');
+      }
+    }
+    async setFloor(floor, faded) {
+      const key = (this.key = floor + '|' + faded), stale = () => !map || schema !== this || this.key !== key;
+      let img;
+      try { img = await loadImage(await this.url(floor, faded)); } catch { if (!stale()) toast(T('Не удалось показать схему карты')); return; }
+      if (stale()) return;
+      const side = LITE ? 1200 : 2000, k = side / Math.max(this.vb[2], this.vb[3]);
+      const c = document.createElement('canvas');
+      c.width = Math.round(this.vb[2] * k); c.height = Math.round(this.vb[3] * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const base = new SchemaBase(c, this.area), sharp = new SchemaSharp(img, this.area, () => {
+        while (this.over[0] !== base) this.over.shift().remove(); // прошлый этаж убираем, только когда готов новый
         c.classList.toggle('under', faded); // полупрозрачная земля не должна складываться сама с собой
-      };
-      img.onerror = () => toast(T('Не удалось показать схему карты'));
-      img.src = this.url(floor, faded);
+      });
+      this.over.push(base, sharp);
+      base.addTo(map); sharp.addTo(map);
     }
     // Контуры зданий (groups — id групп в SVG) и быстрый ответ «есть ли здания в этом квадрате»
     mask(groups) {
