@@ -58,7 +58,8 @@ assert.deepStrictEqual([zoneDist(box, [60, -60], [0, 0, 0]), zoneDist(box, [30, 
   };
   const maps = { m: { photos: { 'A b.png': { u: '1/12/A_b.png', v: '20240101', by: 'x' }, 'c.png': { u: '1/13/c.png', v: '1', by: 'x' }, 'lost.png': { u: '1/14/lost.png', v: '1', by: 'x' } } } };
   const buf = zip([['20240101_1_12_A_b.png', webp], ['1_1_13_c.png', webp], ['evil.exe', webp], ['../../evil.png', webp]]);
-  const list = { url: 'https://example.com', tag: 'photos-1', maps: { m: { f: 'photos-m.zip', size: buf.length, sha256: crypto.createHash('sha256').update(buf).digest('hex') } } };
+  const packOf = (tag, f, b, files) => ({ tag, f, size: b.length, sha256: crypto.createHash('sha256').update(b).digest('hex'), files });
+  const list = { url: 'https://example.com', maps: { m: [packOf('photos-1', 'photos-m.zip', buf, ['20240101_1_12_A_b.png', '1_1_13_c.png', '1_1_14_lost.png'])] } };
   let answer = () => new Response(buf);
   const get = async (url) => { asked.push(url); return answer(); };
   let photo = createPhotos(dir, { get, maps, list });
@@ -72,6 +73,15 @@ assert.deepStrictEqual([zoneDist(box, [60, -60], [0, 0, 0]), zoneDist(box, [30, 
   assert.strictEqual(await photo('lost.png'), null, 'фото нет и в архиве');
   photo = createPhotos(dir, { get: async () => { throw new Error('нет сети'); }, maps, list });
   assert((await photo('A b.png')).equals(webp), 'без интернета фото берётся с диска');
+  // фото добавились позже: качаем только маленький архив с ними
+  const more = zip([['2_1_15_new.png', webp]]), { 'lost.png': gone, ...kept } = maps.m.photos, maps2 = { m: { photos: { ...kept, 'new.png': { u: '1/15/new.png', v: '2', by: 'x' } } } };
+  const list2 = { ...list, maps: { m: [...list.maps.m, packOf('photos-2', 'photos-2-m.zip', more, ['2_1_15_new.png'])] } };
+  asked.length = 0; answer = () => new Response(more);
+  photo = createPhotos(dir, { get, maps: maps2, list: list2 });
+  assert.strictEqual((await photo.state('m')).size, more.length, 'осталось скачать только новый архив');
+  assert((await photo('new.png', 'm')).equals(webp));
+  assert.deepStrictEqual(asked, ['https://example.com/photos-2/photos-2-m.zip']);
+  assert.deepStrictEqual(await photo.state('m'), { now: null, saved: true, size: 0 });
   // испорченный архив не принимаем и не качаем заново для каждого фото
   const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'rbp-'));
   answer = () => new Response(Buffer.concat([buf, Buffer.from('x')])); asked.length = 0;
@@ -80,7 +90,10 @@ assert.deepStrictEqual([zoneDist(box, [60, -60], [0, 0, 0]), zoneDist(box, [30, 
   assert.strictEqual(asked.length, 1); assert.deepStrictEqual(fs.readdirSync(dir2), []);
   // у каждой карты с фото есть архив
   const packs = require('../src/data/photo-packs.json');
-  for (const [nn, db] of Object.entries(all())) if (Object.keys(db.photos).length) assert(/^[0-9a-f]{64}$/.test(packs.maps[nn].sha256) && packs.maps[nn].n === new Set(Object.values(db.photos).map(fileOf)).size, nn + ': соберите архивы фото заново (tools/photo-packs.js)');
+  for (const [nn, db] of Object.entries(all())) {
+    const l = packs.maps[nn] || [], files = new Set(l.flatMap((p) => p.files));
+    assert(l.every((p) => /^[0-9a-f]{64}$/.test(p.sha256)) && Object.values(db.photos).every((p) => files.has(fileOf(p))), nn + ': соберите архивы фото заново (tools/photo-packs.js)');
+  }
   assert.strictEqual(imageType(Buffer.from('<html>')), null);
   console.log('Проверка базы мест и фото пройдена');
 })().catch((e) => { console.error(e); process.exit(1); });

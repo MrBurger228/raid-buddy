@@ -24,6 +24,8 @@ const json = async (url) => { const r = await fetch(url, { headers: wiki.UA }); 
 const titleOf = (url) => (url ? wiki.norm(decodeURIComponent(url.split('/wiki/').pop())) : '');
 const r2 = (v) => Math.round(v * 100) / 100;
 const P = (p) => [r2(p.x), r2(p.y), r2(p.z)];
+const isIcon = (p) => /icon|иконк|\.gif$/i.test(p.f);
+const baseMap = (x) => x.normalizedName.replace(/-21$|^night-/, ''); // ночной Завод и Эпицентр 21+ — те же места
 const flat = (a, b) => Math.hypot(a[0] - b[0], a[a.length - 1] - b[b.length - 1]);
 const has = (l, id) => (l.items || []).some((i) => (i.id || i) === id);
 
@@ -134,6 +136,7 @@ async function buildMap(nn, D, ctx) {
     const ru = ruMap && ruMap.get(p.f);
     if (ru && ru.c && /[а-яё]/i.test(ru.c)) return [ru.c];
     if (!p.c) return [''];
+    if (isRu(p.c)) return [p.c];
     if (RU[p.c]) return [RU[p.c]];
     ctx.untranslated.add(p.c);
     return [p.c, 1]; // 1 — подпись осталась на английском
@@ -143,6 +146,13 @@ async function buildMap(nn, D, ctx) {
   const ruPhotos = (en) => { const ru = en.other && ctx.ru.get(en.other); return { ru, map: new Map(ru ? photos(ru.text).map((p) => [p.f, p]) : []) }; };
   // подраздел этой карты в русской статье
   const ruHere = (ru, name) => { const h = byHeading(section(ru.text, [name])), k = Object.keys(h).find((x) => x && ctx.ruMaps[x] === mapEn); return k ? h[k] : ''; };
+  // Свои фото русской статьи для этой карты. only — предмет нужен только на этой карте: тогда годится и раздел без подразделов карт
+  const ruOwn = (ru, name, only, have) => {
+    if (!ru) return [];
+    const h = byHeading(section(ru.text, [name])), text = ruHere(ru, name) || (only ? Object.entries(h).filter(([k]) => !ctx.ruMaps[k]).map(([, t]) => t).join('\n') : '');
+    // снимки лута на русской вики без подписи: что это лут, сказано в имени файла («… key 226 loot 7.png»)
+    return photos(text).filter((p) => !isMap(p) && !isIcon(p) && !have.some((x) => x.f === p.f)).map((p) => (!p.c && /[ (_]loot\b/i.test(p.f.replace(/_/g, ' ')) ? { ...p, c: 'Здесь может лежать лут' } : p));
+  };
   const isRu = (s) => /[а-яё]/i.test(s || '');
   const PLACES = BUILDINGS[nn] || [];
   // Здание по координате: ближайшее из тех, в чей круг попала точка
@@ -179,11 +189,12 @@ async function buildMap(nn, D, ctx) {
     const en = ctx.en.get(page), kl = locks.filter((l) => l.key === id);
     const pts = keyPoints(id);
     const pick = (text, name) => { const s = section(text, name), h = byHeading(s); return { here: h[mapEn], head: h[''], any: s }; };
-    const kd = en ? pick(en.text, ['Key Locations?']) : {}, ld = en ? pick(en.text, ['Lock Locations?']) : {}, bd = en ? pick(en.text, ['Behind the Lock']) : {};
+    const kd = en ? pick(en.text, ['Key Locations?', 'Locations?']) : {}, ld = en ? pick(en.text, ['Lock Locations?']) : {}, bd = en ? pick(en.text, ['Behind the Lock']) : {};
     // Общий текст «где замок»: годится, если первая фраза говорит об этой карте, а не о другой
     const say1 = intro(ld.head || '')[0] || '', names = (t) => ctx.mapNames.filter((n) => new RegExp(`\\b${n}\\b`).test(t));
     const lockText = ld.here || (names(say1).includes(mapEn) || (kl.length && ld.head && !names(say1).length) ? ld.head : '');
-    const spawnText = kd.here || '';
+    const inHead = names(kd.head || ''), onlyHere = new Set(D.maps.filter((x) => x.locks.some((l) => l.key === id)).map(baseMap)).size < 2;
+    const spawnText = kd.here || (inHead.length === 1 && inHead[0] === mapEn ? kd.head : '');
     if (!kl.length && !lockText && !pts.length && !photos(spawnText).length) continue;
     const { ru, map: ruMap } = en ? ruPhotos(en) : { map: new Map() };
     const rec = { k: id };
@@ -197,7 +208,9 @@ async function buildMap(nn, D, ctx) {
       if (!door.t && say) { door.t = say; door.en = 1; ctx.untranslated.add(door.t); }
       const at = b !== null ? b : door.pts.length ? buildingAt(door.pts[0].p) : null;
       if (at !== null) door.b = at;
-      const ways = shots(lp, ruMap), inside = bd.any && (bd.here || (Object.keys(byHeading(bd.any)).length < 2 && lockText)) ? shots(photos(bd.here || bd.any), ruMap) : [];
+      const back = bd.any && (bd.here || (Object.keys(byHeading(bd.any)).length < 2 && lockText)) ? photos(bd.here || bd.any) : [];
+      const ruWays = ruOwn(ru, 'Что открывает', onlyHere, [...lp, ...back]), ruBack = ruOwn(ru, 'Чем полезен', onlyHere, [...lp, ...back, ...ruWays]);
+      const ways = shots([...lp, ...ruWays], ruMap), inside = shots([...back, ...ruBack], ruMap);
       if (ways.length) door.ph = ways;
       if (inside.length) door.in = inside.filter((x) => !ways.some((y) => y[0] === x[0]));
       // этаж в английской и русской статьях: бывает разный
@@ -207,7 +220,7 @@ async function buildMap(nn, D, ctx) {
       if (!kl.length && lockText) door.x = 'вики описывает здесь замок под этот ключ, а в данных tarkov.dev его нет';
       rec.door = door;
     }
-    const sp = photos(spawnText).filter((p) => !isMap(p));
+    const spEn = photos(spawnText).filter((p) => !isMap(p)), sp = spEn.length ? spEn : ruOwn(ru, 'Где найти', onlyHere, []);
     if (pts.length || sp.length) {
       const mk = keyMarks(id);
       const spots = pts.map((l) => ({ p: P(l.position), s: 1, ...(l.only ? { m: l.only } : {}) }));
@@ -332,7 +345,8 @@ async function buildMap(nn, D, ctx) {
     const { ru, map: ruMap } = ruPhotos(en), all = photos(section(en.text, ['Guide'])).filter((p) => !/icon/i.test(p.f) && !isMap(p));
     // подпись из абзаца над галереей, если своей нет («First spawn» и описание места под заголовком)
     const say = (p) => { if (p.c) return p; const r = ruMap.get(p.f); if (r && !r.c && isRu(r.para) && r.head) ruMap.set(p.f, { ...r, c: r.para }); return p.head && p.para ? { ...p, c: p.para } : p; };
-    const list = shots(all.map(say), ruMap);
+    const alone = t.objectives.every((o) => [...(o.zones || []).map((z) => z.map), ...(o.possibleLocations || []).map((z) => z.map)].every((x) => { const z = D.maps.find((y) => y.id === x); return !z || baseMap(z) === nn; }));
+    const list = shots([...all.map(say), ...ruOwn(ru, 'Выполнение', alone, all)], ruMap);
     if (!list.length) continue;
     const spot = (p) => /spawn/i.test(p.c + ' ' + p.head), nPh = new Set(all.filter(spot).map((p) => p.head + '|' + (p.c || p.head))).size;
     const find = here.filter((o) => (o.possibleLocations || []).length), nPos = find.reduce((a, o) => a + o.possibleLocations.filter((l) => l.map === m.id).reduce((b, l) => b + l.positions.length, 0), 0);
@@ -413,6 +427,7 @@ const lines = (o) => '{\n' + Object.entries(o).map(([k, v]) => `${JSON.stringify
     const raw = p.title.startsWith('Map:') ? JSON.parse(p.text).markers.map((x) => x.popup.description || '').join('\n').replace(/\|center/g, '|300x169px') : p.text;
     for (const x of photos(raw)) if (!isMap(x)) need.add(x.f);
   }
+  for (const p of ru.values()) for (const n of ['Где найти', 'Что открывает', 'Чем полезен', 'Выполнение']) for (const x of photos(section(p.text, [n]))) if (!isMap(x) && !isIcon(x)) need.add(x.f);
   const files = await wiki.files([...need]);
   const ctx = { en, ru, files, ruMaps, game: version, mapNames: D.maps.map((m) => D.en[m.name] || m.name), labels: Object.fromEntries(JSON.parse(fs.readFileSync(MAPS_JSON, 'utf8')).flatMap((g) => g.maps).filter((m) => m.projection === 'interactive').map((m) => [m.key, m.labels || []])), today: new Date().toISOString().slice(0, 10), untranslated: new Set(), zones: await zonesOfAll() };
   for (const nn of list) {
