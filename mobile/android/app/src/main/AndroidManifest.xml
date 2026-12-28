@@ -43,6 +43,8 @@
     <!-- камера — только чтобы отсканировать QR-код с компьютера -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- кнопка «Обновить»: открыть установку скачанной версии, подтверждает её человек -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- короткая вибрация, когда пришла новая позиция -->
     <uses-permission android:name="android.permission.VIBRATE" />
 </manifest>

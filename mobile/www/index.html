@@ -81,6 +81,7 @@
 <script src="icons.js"></script>
 <script src="jsQR.js"></script>
 <script src="version.js"></script>
+<script src="update.js"></script>
 <script src="pc.js"></script>
 <script src="net.js"></script>
 <script>
@@ -209,19 +210,22 @@ $('#btnOffline').onclick = () => { stopAuto(); location.href = 'app.html#map'; }
 $('#btnRetry').onclick = () => { const pc = showSaved(); if (pc) autoConnect(pc); };
 
 // ---- новая версия приложения ----
-function newer(a, b) {
-  const pa = String(a).replace(/^v/, '').split('.').map(Number), pb = String(b).replace(/^v/, '').split('.').map(Number);
-  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
-  return false;
+const UPD_ERR = {
+  check: '',
+  net: T('Не удалось скачать. Проверьте интернет и попробуйте ещё раз.'),
+  install: T('Android не открыл установку. Попробуйте ещё раз или скачайте APK со страницы Raid Buddy на GitHub.'),
+};
+function showUpdate() {
+  const u = RB_UPDATE, box = $('#upd'), busy = u.state === 'downloading';
+  box.style.display = u.version ? 'block' : 'none';
+  if (!u.version) return;
+  box.innerHTML = `<h2>${T('Есть новая версия {0}', u.version)}</h2>
+    <p>${UPD_ERR[u.error] || T('Приложение скачает её само, останется подтвердить установку. Настройки сохранятся. В первый раз Android попросит разрешить установку из Raid Buddy.')}</p>
+    <button class="primary" ${busy ? 'disabled' : ''}>${busy ? '<span class="spin"></span>' + T('Скачиваю: {0}%', u.percent) : ic('download') + (u.state === 'ready' ? T('Установить') : T('Обновить'))}</button>`;
+  box.querySelector('button').onclick = u.install;
 }
-fetch('https://api.github.com/repos/MrBurger228/raid-buddy/releases/latest').then((r) => r.json()).then((rel) => {
-  if (!rel || !rel.tag_name || !newer(rel.tag_name, window.APP_VERSION || '0')) return;
-  const apk = (rel.assets || []).find((a) => /\.apk$/i.test(a.name));
-  const url = apk ? apk.browser_download_url : rel.html_url;
-  const box = $('#upd');
-  box.style.display = 'block';
-  box.innerHTML = `<h2>${T('Есть новая версия {0}', rel.tag_name)}</h2><p>${T('Скачайте и установите её поверх этой — настройки сохранятся.')}</p><a href="${url}" style="text-decoration:none"><button class="primary">${ic('download')}${T('Скачать обновление')}</button></a>`;
-}).catch(() => { /* нет интернета — не страшно */ });
+RB_UPDATE.onchange = showUpdate;
+showUpdate();
 
 // ---- старт ----
 const params = new URLSearchParams(location.search);
