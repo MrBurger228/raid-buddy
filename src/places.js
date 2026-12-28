@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { T } = require('./renderer/i18n');
 
 const DIR = path.join(__dirname, 'data', 'places');
 // l: 'ru' — фото лежит в русской вики, у неё своё хранилище
@@ -37,10 +38,10 @@ const packUrl = (list, pack) => `${list.url}/${pack.tag}/${pack.f}`;
 function unzip(buf) {
   let end = buf.length - 22;
   while (end >= 0 && buf.readUInt32LE(end) !== 0x06054b50) end--;
-  if (end < 0) throw new Error('это не архив');
+  if (end < 0) throw new Error(T('это не архив'));
   const out = [];
   for (let i = 0, at = buf.readUInt32LE(end + 16); i < buf.readUInt16LE(end + 10); i++) {
-    if (buf.readUInt32LE(at) !== 0x02014b50 || buf.readUInt16LE(at + 10) !== 0) throw new Error('архив повреждён');
+    if (buf.readUInt32LE(at) !== 0x02014b50 || buf.readUInt16LE(at + 10) !== 0) throw new Error(T('архив повреждён'));
     const size = buf.readUInt32LE(at + 20), nameLen = buf.readUInt16LE(at + 28), local = buf.readUInt32LE(at + 42);
     const from = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
     out.push([buf.toString('utf8', at + 46, at + 46 + nameLen), buf.subarray(from, from + size)]);
@@ -62,7 +63,7 @@ function createPhotos(dir, { get = fetch, maps = all(), list = packList() } = {}
     const parts = [];
     for await (const part of res.body) { parts.push(Buffer.from(part)); st.got += part.length; }
     const buf = Buffer.concat(parts);
-    if (crypto.createHash('sha256').update(buf).digest('hex') !== pack.sha256) throw new Error('архив скачался с ошибкой');
+    if (crypto.createHash('sha256').update(buf).digest('hex') !== pack.sha256) throw new Error(T('архив скачался с ошибкой'));
     const known = new Set(Object.values(maps[nn].photos).map(fileOf));
     await fs.promises.mkdir(dir, { recursive: true });
     for (const [name, data] of unzip(buf)) {
@@ -86,7 +87,7 @@ function createPhotos(dir, { get = fetch, maps = all(), list = packList() } = {}
     if (!map) return null;
     const f = fileOf(maps[map].photos[name]), file = path.join(dir, f), pack = packsOf(map).find((p) => p.files.includes(f));
     try { return await fs.promises.readFile(file); } catch { /* ещё не качали */ }
-    if (!pack) throw new Error('для этого фото нет архива');
+    if (!pack) throw new Error(T('для этого фото нет архива'));
     await load(map, pack);
     return fs.promises.readFile(file).catch(() => null);
   }

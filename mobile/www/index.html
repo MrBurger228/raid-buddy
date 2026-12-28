@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -38,44 +38,46 @@
 </style>
 </head>
 <body>
-  <div class="logo"><img src="icon.png" alt=""><div><b>RAID BUDDY</b><small>карта Таркова на телефоне</small></div></div>
+  <div class="logo"><img src="icon.png" alt=""><div><b>RAID BUDDY</b><small data-t>карта Таркова на телефоне</small></div></div>
 
   <div id="status" class="status hidden"></div>
 
   <div class="card" id="upd"></div>
 
   <div class="card" id="connect">
-    <h2>Подключитесь к компьютеру</h2>
+    <h2 data-t>Подключитесь к компьютеру</h2>
     <ol>
-      <li>Запустите <b>Raid Buddy</b> на компьютере.</li>
-      <li>Откройте <b>Настройки → Телефон</b> и включите доступ.</li>
-      <li>Телефон и компьютер — в <b>одной Wi-Fi сети</b>.</li>
-      <li>Нажмите кнопку ниже и наведите камеру на QR-код.</li>
+      <li data-t>Запустите <b>Raid Buddy</b> на компьютере.</li>
+      <li data-t>Откройте <b>Настройки → Телефон</b> и включите доступ.</li>
+      <li data-t>Телефон и компьютер — в <b>одной Wi-Fi сети</b>.</li>
+      <li data-t>Нажмите кнопку ниже и наведите камеру на QR-код.</li>
     </ol>
-    <button class="primary" id="btnScan"><span data-ic="qr-code"></span>Сканировать QR-код</button>
-    <button id="btnManual"><span data-ic="keyboard"></span>Ввести адрес вручную</button>
+    <button class="primary" id="btnScan"><span data-ic="qr-code"></span><span data-t>Сканировать QR-код</span></button>
+    <button id="btnManual"><span data-ic="keyboard"></span><span data-t>Ввести адрес вручную</span></button>
     <div id="manual" class="hidden" style="margin-top:12px">
-      <p>Адрес под QR-кодом на компьютере, например <code>192.168.1.5:7788/?t=…</code></p>
-      <input id="addr" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="192.168.1.5:7788/?t=ключ">
-      <button class="primary" id="btnGo">Подключиться</button>
+      <p data-t>Адрес под QR-кодом на компьютере, например <code>192.168.1.5:7788/?t=…</code></p>
+      <input id="addr" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="192.168.1.5:7788/?t=…">
+      <button class="primary" id="btnGo" data-t>Подключиться</button>
     </div>
   </div>
 
   <div class="card hidden" id="saved">
-    <h2>Последний компьютер</h2>
+    <h2 data-t>Последний компьютер</h2>
     <p id="savedAddr"></p>
-    <button class="primary" id="btnRetry"><span data-ic="refresh-cw"></span>Подключиться снова</button>
-    <button class="hidden" id="btnOffline"><span data-ic="wifi-off"></span>Открыть без компьютера</button>
+    <button class="primary" id="btnRetry"><span data-ic="refresh-cw"></span><span data-t>Подключиться снова</span></button>
+    <button class="hidden" id="btnOffline"><span data-ic="wifi-off"></span><span data-t>Открыть без компьютера</span></button>
   </div>
 
-  <p class="muted" style="text-align:center;margin-top:auto">Экран не будет гаснуть, пока приложение открыто. Версия <span id="ver"></span></p>
+  <p class="muted" style="text-align:center;margin-top:auto"><span data-t>Экран не будет гаснуть, пока приложение открыто.</span> <span data-t>Версия</span> <span id="ver"></span></p>
 
   <div id="scan">
     <video id="video" playsinline muted></video>
     <div class="frame"></div>
-    <div class="bar"><div>Наведите камеру на QR-код в Raid Buddy на компьютере</div><button id="btnStop">Отмена</button></div>
+    <div class="bar"><div data-t>Наведите камеру на QR-код в Raid Buddy на компьютере</div><button id="btnStop" data-t>Отмена</button></div>
   </div>
 
+<script src="lang.js"></script>
+<script src="i18n.js"></script>
 <script src="icons.js"></script>
 <script src="jsQR.js"></script>
 <script src="version.js"></script>
@@ -84,6 +86,7 @@
 <script>
 'use strict';
 const $ = (s) => document.querySelector(s);
+document.querySelectorAll('[data-t]').forEach((el) => { el.innerHTML = T(el.innerHTML); });
 document.querySelectorAll('[data-ic]').forEach((el) => { el.outerHTML = ic(el.dataset.ic); });
 $('#ver').textContent = window.APP_VERSION || '';
 
@@ -108,15 +111,17 @@ const open_ = (pc, shell) => {
   PC.save(pc);
   location.href = shell ? 'app.html#map' : pc.origin + '/?t=' + encodeURIComponent(pc.token) + '#map';
 };
+const HINT = T('Проверьте, что Raid Buddy запущен, доступ с телефона включён и оба устройства в одной Wi-Fi сети. Windows может блокировать доступ: разрешите Raid Buddy в брандмауэре для частных сетей.');
 const ERR = {
-  down: 'Компьютер не отвечает. Проверьте, что Raid Buddy запущен, доступ с телефона включён и оба устройства в одной Wi-Fi сети. Windows может блокировать доступ: разрешите Raid Buddy в брандмауэре для частных сетей.',
-  token: 'Ключ устарел — на компьютере его сменили. Отсканируйте QR-код заново.',
-  notrb: 'По этому адресу отвечает не Raid Buddy.',
+  down: T('Компьютер не отвечает.') + ' ' + HINT,
+  token: T('Ключ устарел — на компьютере его сменили. Отсканируйте QR-код заново.'),
+  notrb: T('По этому адресу отвечает не Raid Buddy.'),
 };
+const connecting = (pc) => status(T('Подключаюсь к {0}…', pc.origin.replace('http://', '')), 'wait');
 async function connect(pc) {
   stopAuto();
-  if (!pc) { status('Не похоже на адрес Raid Buddy. Отсканируйте QR-код ещё раз.', 'bad'); return; }
-  status('Подключаюсь к ' + pc.origin.replace('http://', '') + '…', 'wait');
+  if (!pc) { status(T('Не похоже на адрес Raid Buddy. Отсканируйте QR-код ещё раз.'), 'bad'); return; }
+  connecting(pc);
   const r = await PC.ping(pc);
   if (r.state === 'ok') { open_(pc, r.shell); return; }
   status(ERR[r.state], 'bad');
@@ -131,18 +136,18 @@ async function autoConnect(pc) {
   stopAuto();
   const run = autoRun;
   for (let n = 0; run === autoRun; n++) {
-    status('Подключаюсь к ' + pc.origin.replace('http://', '') + '…', 'wait');
+    connecting(pc);
     const r = await PC.ping(pc);
     if (run !== autoRun) return;
     if (r.state === 'ok') { open_(pc, r.shell); return; }
     if (r.state === 'token') { status(ERR.token, 'bad'); return; }
     if (n % 6 === 1) {
-      status('Компьютер не отвечает. Проверяю, не сменился ли его адрес в сети…', 'wait');
+      status(T('Компьютер не отвечает. Проверяю, не сменился ли его адрес в сети…'), 'wait');
       const moved = await PC.findMoved(pc);
       if (run !== autoRun) return;
       if (moved) { const m = await PC.ping(moved); open_(moved, m.shell); return; }
     }
-    status('Жду компьютер: ' + ERR.down.replace('Компьютер не отвечает. ', ''), 'wait');
+    status(T('Жду компьютер.') + ' ' + HINT, 'wait');
     await new Promise((res) => { wake = res; setTimeout(res, Math.min(10000, 1500 + n * 1500)); });
   }
 }
@@ -159,11 +164,11 @@ function showSaved() {
 let stream = null, raf = 0;
 async function startScan() {
   stopAuto();
-  if (!window.jsQR) { status('Сканер недоступен — введите адрес вручную.', 'bad'); return; }
+  if (!window.jsQR) { status(T('Сканер недоступен — введите адрес вручную.'), 'bad'); return; }
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
   } catch (e) {
-    status('Нет доступа к камере. Разрешите камеру для Raid Buddy в настройках Android или введите адрес вручную.', 'bad');
+    status(T('Нет доступа к камере. Разрешите камеру для Raid Buddy в настройках Android или введите адрес вручную.'), 'bad');
     return;
   }
   const video = $('#video');
@@ -215,7 +220,7 @@ fetch('https://api.github.com/repos/MrBurger228/raid-buddy/releases/latest').the
   const url = apk ? apk.browser_download_url : rel.html_url;
   const box = $('#upd');
   box.style.display = 'block';
-  box.innerHTML = `<h2>Есть новая версия ${rel.tag_name}</h2><p>Скачайте и установите её поверх этой — настройки сохранятся.</p><a href="${url}" style="text-decoration:none"><button class="primary">${ic('download')}Скачать обновление</button></a>`;
+  box.innerHTML = `<h2>${T('Есть новая версия {0}', rel.tag_name)}</h2><p>${T('Скачайте и установите её поверх этой — настройки сохранятся.')}</p><a href="${url}" style="text-decoration:none"><button class="primary">${ic('download')}${T('Скачать обновление')}</button></a>`;
 }).catch(() => { /* нет интернета — не страшно */ });
 
 // ---- старт ----

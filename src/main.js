@@ -11,12 +11,14 @@ const { GameWatcher, raidFromEvents, normalizeScreenshotsPath, normalizeLogsPath
 const { createHandler, listen } = require('./server');
 const { createUpdater } = require('./updater');
 const { Squad, newCode } = require('./squad');
+const { I18N, useLang } = require('./lang');
+const { T } = I18N;
 
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 
 const logLines = [];
 function log(msg) {
-  const line = `[${new Date().toLocaleTimeString('ru-RU')}] ${msg}`;
+  const line = `[${new Date().toLocaleTimeString(I18N.locale)}] ${msg}`;
   logLines.push(line); if (logLines.length > 300) logLines.shift();
   console.log(line);
   broadcast('log', line);
@@ -45,12 +47,12 @@ function ensureBundle(mode) {
     loading[mode] = data.load(mode, { staleOk: true }).then((r) => {
       if (r.stale) {
         // окно уже открыто на данных из кэша — свежие цены подгружаем в фоне
-        data.load(mode).then(() => broadcast('data', { mode })).catch((err) => log(`Не удалось обновить данные: ${err.message}`));
+        data.load(mode).then(() => broadcast('data', { mode })).catch((err) => log(T('Не удалось обновить данные: {0}', err.message)));
       }
       return r.bundle;
     }).catch((err) => {
       delete loading[mode];
-      log(`Ошибка загрузки данных: ${err.message}`);
+      log(T('Ошибка загрузки данных: {0}', err.message));
       throw err;
     });
   }
@@ -95,9 +97,19 @@ async function switchMode(mode, reason) {
   if (store.settings.gameMode === mode) return;
   store.settings.gameMode = mode;
   store.save();
-  log(`Режим игры: ${mode === 'pve' ? 'PvE' : 'PvP'}${reason ? ` (${reason})` : ''}`);
+  log(T('Режим игры: {0}{1}', mode === 'pve' ? 'PvE' : 'PvP', reason ? ` (${reason})` : ''));
   await ensureBundle(mode).catch(() => {});
   broadcast('mode', { mode });
+}
+
+// Окно и телефон узнают о новом языке из настроек и открываются заново уже на нём (см. langCheck в app.js).
+function switchLang() {
+  useLang(store.settings.lang);
+  data.forget();
+  for (const mode of Object.keys(loading)) delete loading[mode];
+  ensureBundle(store.mode()).catch(() => {});
+  if (tray) tray.setContextMenu(trayMenu());
+  if (quickWin && !quickWin.isDestroyed()) quickWin.setTitle(T('Raid Buddy — поиск'));
 }
 
 function lootRaid(restored) {
@@ -110,7 +122,7 @@ function onGameEvent(ev) {
   switch (ev.type) {
     case 'mode':
       logMode = ev.mode;
-      if (store.settings.autoGameMode) switchMode(ev.mode, 'по логам игры');
+      if (store.settings.autoGameMode) switchMode(ev.mode, T('по логам игры'));
       break;
     case 'mapLoading': {
       const m = mapByScene(ev.scene);
@@ -118,7 +130,7 @@ function onGameEvent(ev) {
       if (m) raid.mapId = m.id;
       positions = [];
       lootRaid();
-      log(`Загрузка карты${m ? `: ${m.name}` : ''}`);
+      log(T('Загрузка карты{0}', m ? `: ${m.name}` : ''));
       broadcast('raid', raidState());
       break;
     }
@@ -128,13 +140,13 @@ function onGameEvent(ev) {
       if (ev.raidId && ev.raidId !== raid.raidId) positions = [];
       raid.raidId = ev.raidId;
       raid.phase = 'loading';
-      log(`Рейд найден${m ? `: ${m.name}` : ''}`);
+      log(T('Рейд найден{0}', m ? `: ${m.name}` : ''));
       broadcast('raid', raidState());
       break;
     }
     case 'raidStarted':
       raid.phase = 'raid'; raid.startedAt = Date.now();
-      log('Рейд начался');
+      log(T('Рейд начался'));
       broadcast('raid', raidState());
       break;
     case 'matchingAborted':
@@ -148,7 +160,7 @@ function onGameEvent(ev) {
       if (raid.phase === 'menu') break;
       if (ev.raidId && raid.raidId && ev.raidId !== raid.raidId) break; // запоздалое сообщение о прошлом рейде
       raid.phase = 'menu'; raid.endedAt = Date.now();
-      log('Рейд закончился');
+      log(T('Рейд закончился'));
       broadcast('raid', raidState());
       break;
     case 'task': {
@@ -156,8 +168,8 @@ function onGameEvent(ev) {
       applyTaskEvent(mode, ev);
       store.save();
       const t = data.bundles[mode] && data.bundles[mode].tasks[ev.taskId];
-      const word = { active: 'взят', done: 'выполнен', failed: 'провален' }[ev.status];
-      log(`Квест ${word}: ${t ? t.name : ev.taskId}`);
+      const word = { active: T('взят'), done: T('выполнен'), failed: T('провален') }[ev.status];
+      log(T('Квест {0}: {1}', word, t ? t.name : ev.taskId));
       broadcast('progress', { progress: store.current() });
       break;
     }
@@ -180,12 +192,12 @@ async function syncLogs({ all = false } = {}) {
     if (ev.time > cursors[mode]) { applyTaskEvent(mode, ev); applied++; }
   }
   if (applied) {
-    log(`Из логов игры прочитано записей о квестах: ${applied}`);
+    log(T('Из логов игры прочитано записей о квестах: {0}', applied));
     store.save();
     broadcast('progress', { progress: store.current() });
   }
   // показываем тот режим, в котором играли последним: иначе квесты PvE лежали бы в PvE, а на экране был бы PvP
-  if (logMode && store.settings.autoGameMode) await switchMode(logMode, 'по логам игры');
+  if (logMode && store.settings.autoGameMode) await switchMode(logMode, T('по логам игры'));
   if (!raid.startedAt && !raid.loadingAt) restoreRaid(session);
   return applied;
 }
@@ -199,7 +211,7 @@ function restoreRaid(events) {
   if (!m || since > (r.startedAt ? (m.duration || 40) + 5 : 15) * 60e3) return; // это старый рейд
   Object.assign(raid, { phase: r.phase, mapId: m.id, raidId: r.raidId, startedAt: r.startedAt, loadingAt: r.loadingAt, endedAt: null });
   lootRaid(true);
-  log(`Рейд уже идёт: ${m.name}`);
+  log(T('Рейд уже идёт: {0}', m.name));
   broadcast('raid', raidState());
 }
 
@@ -211,7 +223,7 @@ function onPosition(pos) {
   const entry = { ...pos, mapId };
   positions.push(entry);
   if (positions.length > 200) positions.shift();
-  log(`Позиция: x ${pos.position.x.toFixed(1)}, z ${pos.position.z.toFixed(1)}, этаж/высота ${pos.position.y.toFixed(1)}`);
+  log(T('Позиция: x {0}, z {1}, этаж/высота {2}', pos.position.x.toFixed(1), pos.position.z.toFixed(1), pos.position.y.toFixed(1)));
   broadcast('position', entry);
 }
 
@@ -231,10 +243,10 @@ async function startPhoneServer() {
   const handler = createHandler(ctx, { requireToken: true });
   try {
     phoneServer = await listen(handler, '0.0.0.0', store.settings.phonePort);
-    log(`Доступ с телефона включён, порт ${store.settings.phonePort}`);
+    log(T('Доступ с телефона включён, порт {0}', store.settings.phonePort));
   } catch (err) {
     phoneServer = null;
-    log(`Не удалось открыть порт ${store.settings.phonePort}: ${err.message}`);
+    log(T('Не удалось открыть порт {0}: {1}', store.settings.phonePort, err.message));
   }
 }
 function stopPhoneServer() {
@@ -242,7 +254,7 @@ function stopPhoneServer() {
   phoneServer.close();
   phoneServer.closeAllConnections(); // иначе уже открытые телефоны продолжили бы получать события
   phoneServer = null;
-  log('Доступ с телефона выключен');
+  log(T('Доступ с телефона выключен'));
 }
 
 function registerHotkeys() {
@@ -251,15 +263,15 @@ function registerHotkeys() {
   const reg = (acc, fn, name) => {
     if (!acc) return;
     try {
-      if (!globalShortcut.register(acc, fn)) log(`Горячая клавиша ${acc} (${name}) занята другой программой`);
-    } catch (err) { log(`Неверная горячая клавиша ${acc}: ${err.message}`); }
+      if (!globalShortcut.register(acc, fn)) log(T('Горячая клавиша {0} ({1}) занята другой программой', acc, name));
+    } catch (err) { log(T('Неверная горячая клавиша {0}: {1}', acc, err.message)); }
   };
-  reg(s.hotkeySearch, toggleQuick, 'быстрый поиск');
+  reg(s.hotkeySearch, toggleQuick, T('быстрый поиск'));
   reg(s.hotkeyShow, () => {
     if (!mainWin) return;
     if (mainWin.isVisible() && mainWin.isFocused()) mainWin.minimize();
     else { mainWin.show(); mainWin.restore(); mainWin.focus(); }
-  }, 'показать окно');
+  }, T('показать окно'));
 }
 
 function toggleQuick() {
@@ -271,7 +283,7 @@ function toggleQuick() {
   }
   quickWin = new BrowserWindow({
     width: 560, height: 520, frame: false, alwaysOnTop: true, skipTaskbar: true, resizable: true,
-    backgroundColor: '#14160f', show: false, title: 'Raid Buddy — поиск',
+    backgroundColor: '#14160f', show: false, title: T('Raid Buddy — поиск'),
     webPreferences: { contextIsolation: true },
   });
   quickWin.setAlwaysOnTop(true, 'screen-saver');
@@ -337,12 +349,14 @@ const ctx = {
   },
   patchSettings: async (body) => {
     const before = { ...store.settings };
-    const allowed = ['gameMode', 'autoGameMode', 'playerLevel', 'faction', 'logsPath', 'screenshotsPath', 'deleteScreenshots',
+    const allowed = ['lang', 'gameMode', 'autoGameMode', 'playerLevel', 'faction', 'logsPath', 'screenshotsPath', 'deleteScreenshots',
       'phoneAccess', 'hotkeySearch', 'hotkeyShow', 'theme', 'mapStyle', 'autoFloor', 'showTrail', 'lastMapId', 'closeToTray', 'autoStart', 'startMinimized', 'autoUpdate', 'onboarded', 'posSound'];
     for (const k of allowed) if (k in body) store.settings[k] = body[k];
     if ('screenshotsPath' in body) store.settings.screenshotsPath = normalizeScreenshotsPath(body.screenshotsPath);
     if ('logsPath' in body) store.settings.logsPath = normalizeLogsPath(body.logsPath);
+    if (!I18N.has(store.settings.lang)) store.settings.lang = before.lang;
     store.save();
+    if (before.lang !== store.settings.lang) switchLang();
     if (before.gameMode !== store.settings.gameMode) {
       await ensureBundle(store.mode()).catch(() => {});
       broadcast('mode', { mode: store.mode() });
@@ -368,7 +382,7 @@ const ctx = {
   svg: async (url) => {
     const u = new URL(url);
     if (!['assets.tarkov.dev', 'raw.githubusercontent.com'].includes(u.hostname) || !u.pathname.endsWith('.svg')) {
-      throw new Error('запрещённый адрес');
+      throw new Error(T('запрещённый адрес'));
     }
     fs.mkdirSync(svgCacheDir(), { recursive: true });
     const file = path.join(svgCacheDir(), u.pathname.replace(/[^\w.-]/g, '_'));
@@ -387,11 +401,11 @@ const ctx = {
         fs.writeFileSync(file, buf);
         return buf;
       } catch (err) {
-        log(`Схема карты не скачалась с ${new URL(src).hostname}: ${err.message}`);
+        log(T('Схема карты не скачалась с {0}: {1}', new URL(src).hostname, err.message));
       }
     }
     if (fs.existsSync(file)) return fs.readFileSync(file);
-    throw new Error('не удалось скачать схему карты');
+    throw new Error(T('не удалось скачать схему карты'));
   },
   manualPosition: (body) => {
     if (body.mapId !== undefined) {
@@ -412,7 +426,7 @@ const ctx = {
   },
   squad: async (body, { remote }) => {
     const pcOnly = ['create', 'join', 'leave'];
-    if (remote && pcOnly.includes(body.type)) throw new Error('вступить в отряд или выйти можно только на компьютере');
+    if (remote && pcOnly.includes(body.type)) throw new Error(T('вступить в отряд или выйти можно только на компьютере'));
     if (body.type === 'create' || body.type === 'join') {
       if (typeof body.name === 'string' && body.name.trim()) store.settings.squadName = body.name.trim().slice(0, 24);
       const code = squad.join(body.type === 'create' ? newCode() : body.code);
@@ -437,7 +451,7 @@ const ctx = {
       const shots = body.what === 'screenshotsPath';
       const cur = shots ? gameStatus.screenshotsPath : gameStatus.logsPath;
       const r = await dialog.showOpenDialog(mainWin, {
-        title: shots ? 'Папка скриншотов Escape from Tarkov' : 'Папка логов Escape from Tarkov',
+        title: shots ? T('Папка скриншотов Escape from Tarkov') : T('Папка логов Escape from Tarkov'),
         defaultPath: cur && fs.existsSync(cur) ? cur : app.getPath('documents'),
         properties: ['openDirectory'],
       });
@@ -446,7 +460,7 @@ const ctx = {
       return { path: picked, tarkovShots: shots ? countTarkovShots(picked) : undefined };
     }
     if (body.type === 'rescanLogs') {
-      if (!watcher.logsPath) throw new Error('папка логов игры не найдена');
+      if (!watcher.logsPath) throw new Error(T('папка логов игры не найдена'));
       return { ok: true, applied: await syncLogs({ all: true }) };
     }
     if (body.type === 'checkUpdate') { await updater.check(); return { ok: true, update: updater.state() }; }
@@ -466,6 +480,7 @@ async function boot() {
   Menu.setApplicationMenu(null);
   const userData = app.getPath('userData');
   store = new Store(userData);
+  useLang(store.settings.lang);
   data = new DataManager(path.join(userData, 'cache'), log);
   watcher = new GameWatcher({ getSettings: () => store.settings, documentsPath: app.getPath('documents'), log });
   watcher.on('status', (s) => { gameStatus = s; broadcast('status', s); });
@@ -478,7 +493,7 @@ async function boot() {
       const last = positions[positions.length - 1];
       const prog = store.current();
       return {
-        name: store.settings.squadName || 'Боец', mapId: raid.mapId, phase: raid.phase,
+        name: store.settings.squadName || T('Боец'), mapId: raid.mapId, phase: raid.phase,
         pos: last && (!last.mapId || last.mapId === raid.mapId) ? { ...last.position, r: last.rotation || 0 } : null,
         posTime: last ? last.time : null,
         tasks: Object.keys(prog.tasks).filter((id) => prog.tasks[id] === 'active' && !(prog.deferred || {})[id]),
@@ -512,7 +527,7 @@ async function boot() {
       mainWin.hide();
       if (!store.settings.trayHintShown) {
         store.settings.trayHintShown = true; store.save();
-        tray.displayBalloon && tray.displayBalloon({ title: 'Raid Buddy работает в трее', content: 'Окно свёрнуто. Открыть: значок у часов или ' + store.settings.hotkeyShow.replace('CommandOrControl', 'Ctrl') });
+        tray.displayBalloon && tray.displayBalloon({ title: T('Raid Buddy работает в трее'), content: `${T('Окно свёрнуто. Открыть: значок у часов или')} ` + store.settings.hotkeyShow.replace('CommandOrControl', 'Ctrl') });
       }
     }
   });
@@ -537,14 +552,14 @@ async function boot() {
       await data.load(mode);
       loading[mode] = Promise.resolve(data.bundles[mode]);
       broadcast('data', { mode });
-    } catch (err) { log(`Не удалось обновить цены: ${err.message}`); }
+    } catch (err) { log(T('Не удалось обновить цены: {0}', err.message)); }
   }, 30 * 60e3);
 
   // квесты и текущий рейд — из логов игры, как только папка логов известна (или поменялась)
   let logsReady = false;
   // игру перезапустили (например, после вылета) — прошлый рейд точно закончился
   watcher.on('gameSession', () => { if (raid.phase !== 'menu') onGameEvent({ type: 'raidEnded' }); });
-  const readLogs = () => syncLogs().catch((err) => log(`Не удалось прочитать логи игры: ${err.message}`));
+  const readLogs = () => syncLogs().catch((err) => log(T('Не удалось прочитать логи игры: {0}', err.message)));
   watcher.on('logsPath', () => { if (logsReady) readLogs(); });
   ensureBundle(store.mode()).catch(() => {}).then(async () => {
     await watcher.resolvePaths();
@@ -556,26 +571,28 @@ async function boot() {
 
 function showMain() { if (mainWin) { mainWin.show(); if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); } }
 
+const trayMenu = () => Menu.buildFromTemplate([
+  { label: T('Открыть Raid Buddy'), click: showMain },
+  { label: T('Быстрый поиск предмета'), click: toggleQuick },
+  { type: 'separator' },
+  { label: T('Выход'), click: () => { quitting = true; app.quit(); } },
+]);
+
 function createTray() {
   try {
     const img = nativeImage.createFromPath(path.join(__dirname, 'renderer', 'icon.png')).resize({ width: 16, height: 16 });
     tray = new Tray(img);
     tray.setToolTip('Raid Buddy');
-    tray.setContextMenu(Menu.buildFromTemplate([
-      { label: 'Открыть Raid Buddy', click: showMain },
-      { label: 'Быстрый поиск предмета', click: toggleQuick },
-      { type: 'separator' },
-      { label: 'Выход', click: () => { quitting = true; app.quit(); } },
-    ]));
+    tray.setContextMenu(trayMenu());
     tray.on('click', showMain);
-  } catch (err) { log(`Не удалось создать значок в трее: ${err.message}`); tray = null; }
+  } catch (err) { log(T('Не удалось создать значок в трее: {0}', err.message)); tray = null; }
 }
 
 function applyAutoStart() {
   if (!app.isPackaged) return;
   try {
     app.setLoginItemSettings({ openAtLogin: !!store.settings.autoStart, args: ['--hidden'] });
-  } catch (err) { log(`Автозапуск: ${err.message}`); }
+  } catch (err) { log(T('Автозапуск: {0}', err.message)); }
 }
 
 app.on('second-instance', showMain);

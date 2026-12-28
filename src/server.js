@@ -13,6 +13,8 @@ const MIME = {
 
 const { buildShell } = require('./shell');
 const { imageType } = require('./places');
+const { I18N, langScript } = require('./lang');
+const { T } = I18N;
 
 const RENDERER_DIR = path.join(__dirname, 'renderer');
 const LEAFLET_DIR = path.join(path.dirname(require.resolve('leaflet/package.json')), 'dist');
@@ -47,7 +49,7 @@ function parseCookies(req) {
 const PHONE_APP = 'http://localhost';
 
 function createHandler(ctx, { requireToken }) {
-  let shell = null;
+  const shells = {}; // язык -> интерфейс одним пакетом
   const clients = new Set();
   ctx.onBroadcast((event, data) => {
     const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -112,7 +114,7 @@ function createHandler(ctx, { requireToken }) {
       const token = ctx.settings().phoneToken;
       const given = url.searchParams.get('t') || parseCookies(req).rb_t;
       if (given !== token) {
-        return send(req, res, 403, '<h3>Raid Buddy: нужна ссылка из QR-кода в приложении</h3>', 'text/html; charset=utf-8');
+        return send(req, res, 403, `<h3>${T('Raid Buddy: нужна ссылка из QR-кода в приложении')}</h3>`, 'text/html; charset=utf-8');
       }
       if (url.searchParams.get('t')) extra['Set-Cookie'] = `rb_t=${encodeURIComponent(token)}; Path=/; Max-Age=31536000; SameSite=Strict`;
     }
@@ -120,11 +122,12 @@ function createHandler(ctx, { requireToken }) {
       if (p === '/' || p === '/index.html') {
         return send(req, res, 200, fs.readFileSync(path.join(RENDERER_DIR, 'index.html')), MIME['.html'], extra);
       }
+      if (p === '/static/lang.js') return send(req, res, 200, langScript(), MIME['.js']);
       if (p.startsWith('/static/')) return serveFile(req, res, safeJoin(RENDERER_DIR, p.slice(8)));
       if (p.startsWith('/vendor/leaflet/')) return serveFile(req, res, safeJoin(LEAFLET_DIR, p.slice(16)));
 
       if (p === '/api/shell') {
-        shell = shell || buildShell(RENDERER_DIR, LEAFLET_DIR);
+        const shell = (shells[I18N.lang] = shells[I18N.lang] || buildShell(RENDERER_DIR, LEAFLET_DIR));
         return send(req, res, 200, url.searchParams.get('rev') === shell.rev ? { rev: shell.rev, same: true } : { version: ctx.version, ...shell });
       }
       if (p === '/api/bundle') {
@@ -138,7 +141,7 @@ function createHandler(ctx, { requireToken }) {
       }
       if (p === '/api/builder') {
         const r = await ctx.builder(url.searchParams.get('mode'), /gzip/.test(req.headers['accept-encoding'] || ''));
-        if (!r) return send(req, res, 503, { error: 'данные для сборщика ещё не готовы' });
+        if (!r) return send(req, res, 503, { error: T('данные для сборщика ещё не готовы') });
         if (r.gz) {
           res.writeHead(200, { 'Content-Type': MIME['.json'], 'Content-Encoding': 'gzip', 'Content-Length': r.gz.length, 'Cache-Control': 'no-store' });
           return res.end(r.gz);
@@ -168,7 +171,7 @@ function createHandler(ctx, { requireToken }) {
         return send(req, res, 200, ctx.patchProgress(body));
       }
       if (p === '/api/settings' && req.method === 'POST') {
-        if (requireToken) return send(req, res, 403, { error: 'настройки меняются только на компьютере' });
+        if (requireToken) return send(req, res, 403, { error: T('настройки меняются только на компьютере') });
         const body = await readBody(req);
         return send(req, res, 200, await ctx.patchSettings(body));
       }
@@ -181,12 +184,12 @@ function createHandler(ctx, { requireToken }) {
       }
       if (p === '/api/tile') {
         const png = await ctx.tile(url.searchParams.get('url'));
-        return png ? send(req, res, 200, png, 'image/png', { 'Cache-Control': 'private, max-age=604800' }) : send(req, res, 404, { error: 'нет снимка' });
+        return png ? send(req, res, 200, png, 'image/png', { 'Cache-Control': 'private, max-age=604800' }) : send(req, res, 404, { error: T('нет снимка') });
       }
       if (p === '/api/photo-state') return send(req, res, 200, await ctx.photo.state(String(url.searchParams.get('m'))));
       if (p === '/api/photo') {
         const img = await ctx.photo(url.searchParams.get('f'), url.searchParams.get('m'));
-        return img ? send(req, res, 200, img, imageType(img), { 'Cache-Control': 'private, max-age=2592000' }) : send(req, res, 404, { error: 'нет такого фото' });
+        return img ? send(req, res, 200, img, imageType(img), { 'Cache-Control': 'private, max-age=2592000' }) : send(req, res, 404, { error: T('нет такого фото') });
       }
       if (p === '/api/svg') {
         const svg = await ctx.svg(url.searchParams.get('url'));
@@ -211,7 +214,7 @@ function createHandler(ctx, { requireToken }) {
       }
       return send(req, res, 404, { error: 'not found' });
     } catch (err) {
-      ctx.log(`Ошибка запроса ${p}: ${err.message}`);
+      ctx.log(T('Ошибка запроса {0}: {1}', p, err.message));
       return send(req, res, 500, { error: err.message });
     }
   };

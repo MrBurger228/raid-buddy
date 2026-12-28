@@ -105,8 +105,7 @@ const LootFinder = (() => {
     const h = Math.round(4 + 128 * t);
     return `hsl(${h}, ${Math.round(82 - 14 * t)}%, ${Math.round(60 - 8 * t)}%)`;
   }
-  const LEVELS = ['очень низкий', 'низкий', 'средний', 'высокий', 'самый высокий'];
-  const level = (t) => LEVELS[Math.min(4, Math.floor(t * 5))];
+  const level = (t) => [T('очень низкий'), T('низкий'), T('средний'), T('высокий'), T('самый высокий')][Math.min(4, Math.floor(t * 5))];
   const either = (list) => 1 - list.reduce((s, x) => s * (1 - Math.min(0.999, x.chance)), 1);
   const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 

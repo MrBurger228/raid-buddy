@@ -8,18 +8,20 @@ const BU = { weapon: null, mods: {}, pick: null, pickQ: '', sort: 'rec', q: '', 
 
 const IMG = (id, kind) => `https://assets.tarkov.dev/${id}-${kind}.webp`;
 const WEAPON_CATS = [
-  ['assault-rifle', 'Штурмовые винтовки'], ['assault-carbine', 'Карабины'], ['smg', 'Пистолеты-пулемёты'], ['marksman-rifle', 'Пехотные винтовки'],
-  ['sniper-rifle', 'Снайперские винтовки'], ['shotgun', 'Дробовики'], ['machinegun', 'Пулемёты'], ['handgun', 'Пистолеты'], ['revolver', 'Револьверы'],
-  ['grenade-launcher', 'Гранатомёты'], ['special-weapon', 'Особое'],
+  ['assault-rifle', T('Штурмовые винтовки')], ['assault-carbine', T('Карабины')], ['smg', T('Пистолеты-пулемёты')], ['marksman-rifle', T('Пехотные винтовки')],
+  ['sniper-rifle', T('Снайперские винтовки')], ['shotgun', T('Дробовики')], ['machinegun', T('Пулемёты')], ['handgun', T('Пистолеты')], ['revolver', T('Револьверы')],
+  ['grenade-launcher', T('Гранатомёты')], ['special-weapon', T('Особое')],
 ];
-const FIRE_RU = { single: 'одиночный', fullauto: 'автомат', burst: 'очередь', 'semiauto': 'полуавтомат', doublet: 'двойной' };
-const CAL_RU = (c) => String(c || '').replace(/^Caliber/, '').replace(/x/, '×').replace(/^(\d)(\d{2})×/, '$1.$2×').replace(/^12g$/, '12 калибр').replace(/^20g$/, '20 калибр');
+const FIRE_RU = { single: T('одиночный'), fullauto: T('автомат'), burst: T('очередь'), 'semiauto': T('полуавтомат'), doublet: T('двойной') };
+const CAL_RU = (c) => String(c || '').replace(/^Caliber/, '').replace(/x/, '×').replace(/^(\d)(\d{2})×/, '$1.$2×').replace(/^12g$/, T('12 калибр')).replace(/^20g$/, T('20 калибр'));
 
+// в адресе есть язык: телефон хранит ответ у себя, и после смены языка нужен другой
+const builderPath = (mode = S.settings.gameMode || 'regular') => `/api/builder?mode=${mode}&lang=${I18N.lang}`;
 async function loadBuilder() {
   const mode = S.settings.gameMode || 'regular';
   if (BD && BD_MODE === mode) return BD;
   if (!bdLoading) {
-    bdLoading = api('/api/builder?mode=' + mode).then((d) => { BD = d; BD_MODE = mode; return d; }).finally(() => { bdLoading = null; });
+    bdLoading = api(builderPath(mode)).then((d) => { BD = d; BD_MODE = mode; return d; }).finally(() => { bdLoading = null; });
   }
   return bdLoading;
 }
@@ -30,8 +32,8 @@ function priceOf(id) {
   if (!it) return null;
   const flea = fleaPrice(it);
   const tr = (it.buy || []).reduce((a, b) => (!a || b.p < a.p ? b : a), null);
-  if (tr && (!flea || tr.p <= flea)) return { p: tr.p, src: trader(tr.tr).name + ' ур. ' + tr.lvl + (tr.task ? ' (после квеста)' : '') };
-  if (flea) return { p: flea, src: 'барахолка' };
+  if (tr && (!flea || tr.p <= flea)) return { p: tr.p, src: trader(tr.tr).name + ` ${T('ур.')} ` + tr.lvl + (tr.task ? ` ${T('(после квеста)')}` : '') };
+  if (flea) return { p: flea, src: T('барахолка') };
   return null;
 }
 
@@ -178,8 +180,8 @@ function readCode(code) {
 // ---------- вид ----------
 function viewBuilder() {
   if (!BD || BD_MODE !== (S.settings.gameMode || 'regular')) {
-    loadBuilder().then(() => { if (view === 'builder') render(); }).catch((e) => { const b = $('#bdLoad'); if (b) b.innerHTML = `${ic('circle-alert')}<div>Не удалось загрузить данные: ${esc(e.message)}</div><button class="small" data-act="bdRetry">Ещё раз</button>`; });
-    return `<div class="empty" id="bdLoad"><div class="spinner"></div><div>Загружаю оружие и детали…</div></div>`;
+    loadBuilder().then(() => { if (view === 'builder') render(); }).catch((e) => { const b = $('#bdLoad'); if (b) b.innerHTML = `${ic('circle-alert')}<div>${T('Не удалось загрузить данные: {0}', esc(e.message))}</div><button class="small" data-act="bdRetry">${T('Ещё раз')}</button>`; });
+    return `<div class="empty" id="bdLoad"><div class="spinner"></div><div>${T('Загружаю оружие и детали…')}</div></div>`;
   }
   if (!BU.weapon || !BD.weapons[BU.weapon]) return weaponPicker();
   return builderMain();
@@ -198,23 +200,23 @@ function weaponPicker() {
     .filter((x) => x.it && (x.w.slots || []).length)
     .filter((x) => !BU.cat || x.w.cat === BU.cat)
     .filter((x) => !q || (x.it.n + ' ' + x.it.s + ' ' + CAL_RU(x.w.cal)).toLowerCase().includes(q))
-    .sort((a, b) => (WEAPON_CATS.findIndex((c) => c[0] === a.w.cat) - WEAPON_CATS.findIndex((c) => c[0] === b.w.cat)) || a.it.s.localeCompare(b.it.s, 'ru'));
+    .sort((a, b) => (WEAPON_CATS.findIndex((c) => c[0] === a.w.cat) - WEAPON_CATS.findIndex((c) => c[0] === b.w.cat)) || a.it.s.localeCompare(b.it.s, I18N.lang));
   const cats = WEAPON_CATS.filter(([k]) => Object.values(BD.weapons).some((w) => w.cat === k));
-  return `${saved.length ? `<div class="card" style="margin-bottom:14px"><h3 class="card-title">${ic('bookmark')} Мои сборки</h3>
+  return `${saved.length ? `<div class="card" style="margin-bottom:14px"><h3 class="card-title">${ic('bookmark')} ${T('Мои сборки')}</h3>
       <div class="bd-saved">${saved.map((b) => { const it = item(b.weapon); return `<div class="bd-saved-i click" data-act="bdOpen" data-id="${esc(b.id)}">
-        <img src="${esc(it.icon || '')}" alt="" loading="lazy"><div class="grow"><b>${esc(b.name || it.s)}</b><div class="muted small">${esc(it.s)} · ${Object.keys(b.mods || {}).length} деталей</div></div>
-        <button class="icon-btn ghost" data-act="bdDelSaved" data-id="${esc(b.id)}" title="Удалить сборку">${ic('trash-2')}</button></div>`; }).join('')}</div></div>` : ''}
+        <img src="${esc(it.icon || '')}" alt="" loading="lazy"><div class="grow"><b>${esc(b.name || it.s)}</b><div class="muted small">${T('{0} · {1} деталей', esc(it.s), Object.keys(b.mods || {}).length)}</div></div>
+        <button class="icon-btn ghost" data-act="bdDelSaved" data-id="${esc(b.id)}" title="${T('Удалить сборку')}">${ic('trash-2')}</button></div>`; }).join('')}</div></div>` : ''}
     <div class="row" style="margin-bottom:12px">
-      <label class="search grow" style="max-width:420px">${ic('search', 'sm')}<input id="bdSearch" placeholder="Найти оружие: АК, M4, калибр 5.45…" value="${esc(BU.q)}"></label>
-      <button class="small ${BU.codeOpen ? 'on' : ''}" data-act="bdPaste" title="Вставить код сборки, который прислал друг">${ic('link', 'sm')} Открыть по коду</button>
+      <label class="search grow" style="max-width:420px">${ic('search', 'sm')}<input id="bdSearch" placeholder="${T('Найти оружие: АК, M4, калибр 5.45…')}" value="${esc(BU.q)}"></label>
+      <button class="small ${BU.codeOpen ? 'on' : ''}" data-act="bdPaste" title="${T('Вставить код сборки, который прислал друг')}">${ic('link', 'sm')} ${T('Открыть по коду')}</button>
     </div>
-    ${BU.codeOpen ? `<div class="row" style="margin-bottom:12px;max-width:620px"><input id="bdCode" class="grow" placeholder="Вставьте код сборки: RB1:…"><button class="small primary" data-act="bdCodeGo">Открыть</button></div>` : ''}
-    <div class="tabs" style="margin-bottom:14px"><button class="${!BU.cat ? 'on' : ''}" data-act="bdCat" data-v="">Всё</button>${cats.map(([k, n]) => `<button class="${BU.cat === k ? 'on' : ''}" data-act="bdCat" data-v="${k}">${n}</button>`).join('')}</div>
+    ${BU.codeOpen ? `<div class="row" style="margin-bottom:12px;max-width:620px"><input id="bdCode" class="grow" placeholder="${T('Вставьте код сборки: RB1:…')}"><button class="small primary" data-act="bdCodeGo">${T('Открыть')}</button></div>` : ''}
+    <div class="tabs" style="margin-bottom:14px"><button class="${!BU.cat ? 'on' : ''}" data-act="bdCat" data-v="">${T('Всё')}</button>${cats.map(([k, n]) => `<button class="${BU.cat === k ? 'on' : ''}" data-act="bdCat" data-v="${k}">${n}</button>`).join('')}</div>
     <div class="bd-weapons">${list.map(({ id, it, w }) => `<div class="bd-wcard click" data-act="bdWeapon" data-id="${id}">
       <div class="bd-wimg"><img src="${esc(weaponImg(id))}" alt="" loading="lazy" onerror="this.src='${esc(it.icon || '')}'"></div>
       <div class="bd-wname"><b>${esc(it.s)}</b><span class="muted small">${esc(CAL_RU(w.cal))}</span></div>
-      <div class="bd-wstats small muted">эрг. ${Math.round(w.ergo)} · отдача ${Math.round(w.rv)}/${Math.round(w.rh)}</div>
-    </div>`).join('') || `<div class="empty">${ic('search')}<div>Ничего не нашлось</div></div>`}</div>`;
+      <div class="bd-wstats small muted">${T('эрг. {0} · отдача {1}/{2}', Math.round(w.ergo), Math.round(w.rv), Math.round(w.rh))}</div>
+    </div>`).join('') || `<div class="empty">${ic('search')}<div>${T('Ничего не нашлось')}</div></div>`}</div>`;
 }
 
 function statBar(label, val, max, better, base, fmt = (v) => Math.round(v)) {
@@ -227,9 +229,9 @@ function statBar(label, val, max, better, base, fmt = (v) => Math.round(v)) {
 function modChip(mid) {
   const it = item(mid), m = BD.mods[mid] || {};
   const bits = [];
-  if (m.ergo) bits.push(`<span class="${m.ergo > 0 ? 'good' : 'bad'}">эрг ${m.ergo > 0 ? '+' : ''}${m.ergo}</span>`);
-  if (m.rec) bits.push(`<span class="${m.rec < 0 ? 'good' : 'bad'}">отдача ${m.rec > 0 ? '+' : ''}${Math.round(m.rec * 100)}%</span>`);
-  if (m.cap) bits.push(`<span>${m.cap} патр.</span>`);
+  if (m.ergo) bits.push(`<span class="${m.ergo > 0 ? 'good' : 'bad'}">${T('эрг {0}{1}', m.ergo > 0 ? '+' : '', m.ergo)}</span>`);
+  if (m.rec) bits.push(`<span class="${m.rec < 0 ? 'good' : 'bad'}">${T('отдача {0}{1}%', m.rec > 0 ? '+' : '', Math.round(m.rec * 100))}</span>`);
+  if (m.cap) bits.push(`<span>${T('{0} патр.', m.cap)}</span>`);
   if (m.zoom && m.zoom.length) bits.push(`<span>×${m.zoom.join('/')}</span>`);
   return { it, bits: bits.join(' · ') };
 }
@@ -245,57 +247,57 @@ function builderMain() {
   return `<div class="bd-layout">
     <div class="bd-left">
       <div class="card bd-hero">
-        <div class="row"><button class="small ghost" data-act="bdBack">${ic('chevron-right', 'sm flip')} Всё оружие</button><span class="spacer"></span>
-          <button class="small" data-act="itemOpen" data-id="${BU.weapon}" title="Цена оружия">${ic('coins', 'sm')}</button></div>
-        <div class="bd-img" id="bdImg" data-act="bdZoom" data-id="${preset || BU.weapon}" title="Нажмите, чтобы рассмотреть в деталях">
+        <div class="row"><button class="small ghost" data-act="bdBack">${ic('chevron-right', 'sm flip')} ${T('Всё оружие')}</button><span class="spacer"></span>
+          <button class="small" data-act="itemOpen" data-id="${BU.weapon}" title="${T('Цена оружия')}">${ic('coins', 'sm')}</button></div>
+        <div class="bd-img" id="bdImg" data-act="bdZoom" data-id="${preset || BU.weapon}" title="${T('Нажмите, чтобы рассмотреть в деталях')}">
           <div class="bd-tilt"><img src="${esc(img)}" alt="" draggable="false" onerror="this.src='${esc(IMG(BU.weapon, 'base-image'))}'"><span class="bd-glare"></span></div>
-          <span class="bd-zoom-hint">${ic('search', 'sm')} рассмотреть</span>
+          <span class="bd-zoom-hint">${ic('search', 'sm')} ${T('рассмотреть')}</span>
         </div>
         <h2>${esc(wit.n)}</h2>
-        <div class="muted small">${esc(CAL_RU(w.cal))}${w.rate ? ` · ${w.rate} выстр/мин` : ''}${(w.modes || []).length ? ' · ' + w.modes.map((m) => FIRE_RU[m] || m).join(', ') : ''}</div>
-        <div class="muted small" style="margin-top:4px">${preset ? `${ic('image', 'sm')} Картинка — заводская сборка «${esc(item(preset).s || item(preset).n)}»` : `${ic('image', 'sm')} Картинка — оружие без ваших деталей (детали показаны справа)`}</div>
+        <div class="muted small">${esc(CAL_RU(w.cal))}${w.rate ? ` ${T('· {0} выстр/мин', w.rate)}` : ''}${(w.modes || []).length ? ' · ' + w.modes.map((m) => FIRE_RU[m] || m).join(', ') : ''}</div>
+        <div class="muted small" style="margin-top:4px">${preset ? `${ic('image', 'sm')} ${T('Картинка — заводская сборка «{0}»', esc(item(preset).s || item(preset).n))}` : `${ic('image', 'sm')} ${T('Картинка — оружие без ваших деталей (детали показаны справа)')}`}</div>
       </div>
       <div class="card">
-        ${statBar('Эргономика', st.ergo, 100, 'up', w.ergo)}
-        ${statBar('Отдача вертикальная', st.rv, Math.max(w.rv, 1) * 1.2, 'down', w.rv)}
-        ${statBar('Отдача горизонтальная', st.rh, Math.max(w.rh, 1) * 1.2, 'down', w.rh)}
+        ${statBar(T('Эргономика'), st.ergo, 100, 'up', w.ergo)}
+        ${statBar(T('Отдача вертикальная'), st.rv, Math.max(w.rv, 1) * 1.2, 'down', w.rv)}
+        ${statBar(T('Отдача горизонтальная'), st.rh, Math.max(w.rh, 1) * 1.2, 'down', w.rh)}
         <div class="row small" style="margin-top:10px;gap:14px">
-          <span>${ic('weight', 'sm')} ${st.wt.toFixed(2)} кг</span>
-          ${st.cap ? `<span>${ic('package', 'sm')} ${st.cap} патронов</span>` : ''}
+          <span>${ic('weight', 'sm')} ${T('{0} кг', st.wt.toFixed(2))}</span>
+          ${st.cap ? `<span>${ic('package', 'sm')} ${T('{0} патронов', st.cap)}</span>` : ''}
           <span class="spacer"></span><span class="price">${ic('coins', 'sm')} <b>${rub(st.price)}</b></span>
         </div>
-        ${st.missing ? `<div class="muted small" style="margin-top:4px">${st.missing} ${plural(st.missing, 'деталь', 'детали', 'деталей')} нельзя купить — только найти в рейде.</div>` : ''}
-        ${st.req.length ? `<div class="hint" style="margin-top:10px;background:rgba(242,180,90,.1);border-color:rgba(242,180,90,.3)">${ic('triangle-alert')}<div>Без этих деталей оружие не будет стрелять: <b>${st.req.map(esc).join(', ')}</b></div></div>` : ''}
+        ${st.missing ? `<div class="muted small" style="margin-top:4px">${T('{0} {1} нельзя купить — только найти в рейде.', st.missing, plural(st.missing, 'деталь', 'детали', 'деталей'))}</div>` : ''}
+        ${st.req.length ? `<div class="hint" style="margin-top:10px;background:rgba(242,180,90,.1);border-color:rgba(242,180,90,.3)">${ic('triangle-alert')}<div>${T('Без этих деталей оружие не будет стрелять: <b>{0}</b>', st.req.map(esc).join(', '))}</div></div>` : ''}
       </div>
       <div class="card">
-        <h3 class="card-title">${ic('wand-sparkles')} Собрать за меня</h3>
-        <div class="row"><button class="small" data-act="bdAuto" data-v="rec">${ic('crosshair', 'sm')} Минимум отдачи</button><button class="small" data-act="bdAuto" data-v="ergo">${ic('hand', 'sm')} Максимум эргономики</button></div>
-        <label class="row small" style="margin-top:8px"><input type="checkbox" id="bdAvail" ${BU.avail ? 'checked' : ''}> Только детали, которые можно купить</label>
-        <div class="muted small" style="margin-top:4px">Прицел остаётся ваш: поставьте его сами в слот прицела.</div>
-        ${presets.length ? `<h3 class="card-title" style="margin-top:14px">${ic('package')} Заводские сборки</h3><div class="row">${presets.map((p) => `<button class="small ${preset === p ? 'on' : ''}" data-act="bdPreset" data-id="${p}">${esc(item(p).s || item(p).n)}</button>`).join('')}</div>` : ''}
-        <h3 class="card-title" style="margin-top:14px">${ic('save')} Сохранить и поделиться</h3>
-        <div class="row"><input id="bdName" placeholder="Название, например «АК на отдачу»" maxlength="40" value="${esc(BU.name)}" class="grow">
-          <button class="small primary" data-act="bdSave">${ic('save', 'sm')} Сохранить</button></div>
-        <div class="row" style="margin-top:8px"><button class="small" data-act="bdCopy">${ic('copy', 'sm')} Скопировать код сборки</button><button class="small" data-act="bdClear">${ic('rotate-ccw', 'sm')} Снять все детали</button></div>
+        <h3 class="card-title">${ic('wand-sparkles')} ${T('Собрать за меня')}</h3>
+        <div class="row"><button class="small" data-act="bdAuto" data-v="rec">${ic('crosshair', 'sm')} ${T('Минимум отдачи')}</button><button class="small" data-act="bdAuto" data-v="ergo">${ic('hand', 'sm')} ${T('Максимум эргономики')}</button></div>
+        <label class="row small" style="margin-top:8px"><input type="checkbox" id="bdAvail" ${BU.avail ? 'checked' : ''}> ${T('Только детали, которые можно купить')}</label>
+        <div class="muted small" style="margin-top:4px">${T('Прицел остаётся ваш: поставьте его сами в слот прицела.')}</div>
+        ${presets.length ? `<h3 class="card-title" style="margin-top:14px">${ic('package')} ${T('Заводские сборки')}</h3><div class="row">${presets.map((p) => `<button class="small ${preset === p ? 'on' : ''}" data-act="bdPreset" data-id="${p}">${esc(item(p).s || item(p).n)}</button>`).join('')}</div>` : ''}
+        <h3 class="card-title" style="margin-top:14px">${ic('save')} ${T('Сохранить и поделиться')}</h3>
+        <div class="row"><input id="bdName" placeholder="${T('Название, например «АК на отдачу»')}" maxlength="40" value="${esc(BU.name)}" class="grow">
+          <button class="small primary" data-act="bdSave">${ic('save', 'sm')} ${T('Сохранить')}</button></div>
+        <div class="row" style="margin-top:8px"><button class="small" data-act="bdCopy">${ic('copy', 'sm')} ${T('Скопировать код сборки')}</button><button class="small" data-act="bdClear">${ic('rotate-ccw', 'sm')} ${T('Снять все детали')}</button></div>
       </div>
     </div>
     <div class="card bd-tree">
-      <h3 class="card-title">${ic('list-tree')} Детали <span class="muted small" style="text-transform:none;letter-spacing:0">нажмите на слот, чтобы выбрать</span></h3>
+      <h3 class="card-title">${ic('list-tree')} ${T('Детали')} <span class="muted small" style="text-transform:none;letter-spacing:0">${T('нажмите на слот, чтобы выбрать')}</span></h3>
       ${rows.map(({ sl, path, mid, depth }) => {
         const open = BU.pick === path;
         const chip = mid ? modChip(mid) : null;
         return `<div class="bd-slot ${open ? 'open' : ''} ${!mid && sl.req ? 'need' : ''}" style="margin-left:${depth * 18}px">
           <div class="bd-slot-h click" data-act="bdPick" data-v="${esc(path)}">
             ${mid ? `<img class="icon sm" src="${esc(chip.it.icon || '')}" alt="" loading="lazy">` : `<span class="bd-empty">${ic('plus', 'sm')}</span>`}
-            <div class="grow"><div class="small muted">${esc(sl.n)}${sl.req ? ' <span class="warn">· обязательно</span>' : ''}</div>
-              <div class="bd-slot-name">${mid ? esc(chip.it.n) : '<span class="dim">пусто</span>'}</div>
+            <div class="grow"><div class="small muted">${esc(sl.n)}${sl.req ? ` <span class="warn">${T('· обязательно')}</span>` : ''}</div>
+              <div class="bd-slot-name">${mid ? esc(chip.it.n) : `<span class="dim">${T('пусто')}</span>`}</div>
               ${mid && chip.bits ? `<div class="small bd-bits">${chip.bits}</div>` : ''}</div>
-            ${mid ? `<button class="icon-btn ghost" data-act="bdZoom" data-id="${mid}" title="Рассмотреть деталь">${ic('search', 'sm')}</button><span class="price small muted">${priceOf(mid) ? kRub(priceOf(mid).p) : '—'}</span><button class="icon-btn ghost" data-act="bdRemove" data-v="${esc(path)}" title="Снять">${ic('x')}</button>` : ''}
+            ${mid ? `<button class="icon-btn ghost" data-act="bdZoom" data-id="${mid}" title="${T('Рассмотреть деталь')}">${ic('search', 'sm')}</button><span class="price small muted">${priceOf(mid) ? kRub(priceOf(mid).p) : '—'}</span><button class="icon-btn ghost" data-act="bdRemove" data-v="${esc(path)}" title="${T('Снять')}">${ic('x')}</button>` : ''}
             ${ic(open ? 'chevron-down' : 'chevron-right', 'sm')}
           </div>
           ${open ? `<div class="bd-picker" id="bdPicker">${pickerHtml(sl, path)}</div>` : ''}
         </div>`;
-      }).join('') || '<div class="muted">У этого оружия нет слотов для деталей.</div>'}
+      }).join('') || `<div class="muted">${T('У этого оружия нет слотов для деталей.')}</div>`}
     </div>
   </div>`;
 }
@@ -310,19 +312,19 @@ function pickerHtml(sl, path) {
   const key = { rec: (o) => (o.m.rec || 0) - (o.m.ergo || 0) / 1000, ergo: (o) => -(o.m.ergo || 0), price: (o) => (o.pr ? o.pr.p : 1e12) };
   opts.sort((a, b) => key[BU.sort](a) - key[BU.sort](b));
   return `<div class="row" style="margin-bottom:8px">
-      <label class="search grow">${ic('search', 'sm')}<input id="bdPickQ" placeholder="Поиск детали" value="${esc(BU.pickQ)}"></label>
-      <div class="tabs">${[['rec', 'Отдача'], ['ergo', 'Эргономика'], ['price', 'Цена']].map(([k, n]) => `<button class="${BU.sort === k ? 'on' : ''}" data-act="bdSort" data-v="${k}">${n}</button>`).join('')}</div>
+      <label class="search grow">${ic('search', 'sm')}<input id="bdPickQ" placeholder="${T('Поиск детали')}" value="${esc(BU.pickQ)}"></label>
+      <div class="tabs">${[['rec', T('Отдача')], ['ergo', T('Эргономика')], ['price', T('Цена')]].map(([k, n]) => `<button class="${BU.sort === k ? 'on' : ''}" data-act="bdSort" data-v="${k}">${n}</button>`).join('')}</div>
     </div>
     <div class="bd-opts">${opts.map((o) => {
       const chip = modChip(o.id);
       const sub = (o.m.slots || []).length;
-      return `<div class="bd-opt ${cur === o.id ? 'on' : ''} ${o.conf ? 'off' : 'click'}" ${o.conf ? `title="Не ставится вместе с: ${esc(item(o.conf).n)}"` : `data-act="bdSet" data-id="${o.id}" data-v="${esc(path)}"`}>
+      return `<div class="bd-opt ${cur === o.id ? 'on' : ''} ${o.conf ? 'off' : 'click'}" ${o.conf ? `title="${T('Не ставится вместе с: {0}', esc(item(o.conf).n))}"` : `data-act="bdSet" data-id="${o.id}" data-v="${esc(path)}"`}>
         <img class="icon" src="${esc(IMG(o.id, 'grid-image'))}" alt="" loading="lazy" onerror="this.src='${esc(o.it.icon || '')}'">
-        <div class="grow"><b>${esc(o.it.n)}</b><div class="small bd-bits">${chip.bits || '<span class="muted">без изменений характеристик</span>'}${sub ? ` · <span class="muted">${sub} ${plural(sub, 'слот', 'слота', 'слотов')}</span>` : ''}</div>
-          ${o.conf ? `<div class="small bad">${ic('ban', 'sm')} мешает: ${esc(item(o.conf).s || item(o.conf).n)}</div>` : ''}</div>
-        <div class="price small" style="text-align:right">${o.pr ? `<b>${rub(o.pr.p)}</b><div class="muted">${esc(o.pr.src)}</div>` : '<span class="muted">только найти</span>'}</div>
+        <div class="grow"><b>${esc(o.it.n)}</b><div class="small bd-bits">${chip.bits || `<span class="muted">${T('без изменений характеристик')}</span>`}${sub ? ` · <span class="muted">${sub} ${plural(sub, 'слот', 'слота', 'слотов')}</span>` : ''}</div>
+          ${o.conf ? `<div class="small bad">${ic('ban', 'sm')} ${T('мешает: {0}', esc(item(o.conf).s || item(o.conf).n))}</div>` : ''}</div>
+        <div class="price small" style="text-align:right">${o.pr ? `<b>${rub(o.pr.p)}</b><div class="muted">${esc(o.pr.src)}</div>` : `<span class="muted">${T('только найти')}</span>`}</div>
       </div>`;
-    }).join('') || '<div class="muted small">Ничего не нашлось</div>'}</div>`;
+    }).join('') || `<div class="muted small">${T('Ничего не нашлось')}</div>`}</div>`;
 }
 
 function refreshPicker() {
@@ -376,7 +378,7 @@ function openZoom(id) {
   const it = item(id);
   const lb = document.createElement('div');
   lb.id = 'bdLightbox'; lb.className = 'bd-lightbox';
-  lb.innerHTML = `<div class="bd-lb-top"><b>${esc(it.n || '')}</b><span class="muted small">колесо мыши или щипок — масштаб, перетаскивание — сдвиг</span><span class="spacer"></span><button class="icon-btn" id="bdLbClose" title="Закрыть (Esc)">${ic('x')}</button></div>
+  lb.innerHTML = `<div class="bd-lb-top"><b>${esc(it.n || '')}</b><span class="muted small">${T('колесо мыши или щипок — масштаб, перетаскивание — сдвиг')}</span><span class="spacer"></span><button class="icon-btn" id="bdLbClose" title="${T('Закрыть (Esc)')}">${ic('x')}</button></div>
     <div class="bd-lb-stage"><img id="bdLbImg" src="${esc(IMG(id, '8x'))}" alt="" draggable="false" onerror="this.onerror=null;this.src='${esc(IMG(id, '512'))}'"></div>`;
   document.body.appendChild(lb);
   const img = $('#bdLbImg'), stage = lb.querySelector('.bd-lb-stage');
@@ -438,24 +440,24 @@ function builderAct(act, el) {
     bdRemove: () => { delete BU.mods[v]; cleanBuild(BU); render(); },
     bdClear: () => { BU.mods = {}; BU.pick = null; render(); },
     bdPreset: () => { BU.mods = fitParts(BU.weapon, BD.presets[id].parts); BU.pick = null; render(); },
-    bdAuto: () => { autoBuild(v); BU.pick = null; render(); toast(v === 'ergo' ? 'Собрано на максимум эргономики' : 'Собрано на минимум отдачи', 'wand-sparkles', 2000); },
+    bdAuto: () => { autoBuild(v); BU.pick = null; render(); toast(v === 'ergo' ? T('Собрано на максимум эргономики') : T('Собрано на минимум отдачи'), 'wand-sparkles', 2000); },
     bdSave: () => {
       const bid = BU.saveId && (S.progress.builds || {})[BU.saveId] && (S.progress.builds[BU.saveId].weapon === BU.weapon) ? BU.saveId : Date.now().toString(36);
       BU.saveId = bid;
       const name = BU.name.trim() || item(BU.weapon).s;
-      setProgress([{ section: 'builds', key: bid, value: { id: bid, name, weapon: BU.weapon, mods: { ...BU.mods }, t: Date.now() } }]).then(() => toast('Сборка сохранена', 'save', 1800));
+      setProgress([{ section: 'builds', key: bid, value: { id: bid, name, weapon: BU.weapon, mods: { ...BU.mods }, t: Date.now() } }]).then(() => toast(T('Сборка сохранена'), 'save', 1800));
     },
     bdOpen: () => { const b = S.progress.builds[id]; if (!b) return; setWeapon(b.weapon, { ...b.mods }); cleanBuild(BU); BU.name = b.name; BU.saveId = b.id; render(); },
     bdDelSaved: () => {
-      if (el.dataset.confirm !== '1') { el.dataset.confirm = '1'; el.classList.add('on'); el.title = 'Нажмите ещё раз, чтобы удалить'; toast('Нажмите ещё раз, чтобы удалить сборку', 'trash-2', 1800); return; }
+      if (el.dataset.confirm !== '1') { el.dataset.confirm = '1'; el.classList.add('on'); el.title = T('Нажмите ещё раз, чтобы удалить'); toast(T('Нажмите ещё раз, чтобы удалить сборку'), 'trash-2', 1800); return; }
       setProgress([{ section: 'builds', key: id, value: null }]);
     },
-    bdCopy: () => copyText(buildCode()).then(() => toast('Код сборки скопирован — отправьте его другу', 'copy')),
+    bdCopy: () => copyText(buildCode()).then(() => toast(T('Код сборки скопирован — отправьте его другу'), 'copy')),
     bdPaste: () => { BU.codeOpen = !BU.codeOpen; render(); const c = $('#bdCode'); if (c) c.focus(); },
     bdCodeGo: () => {
       const box = $('#bdCode');
       const b = readCode(box && box.value);
-      if (!b) { toast('Это не код сборки. Он начинается с RB1:', 'link', 3000); if (box) box.focus(); return; }
+      if (!b) { toast(T('Это не код сборки. Он начинается с RB1:'), 'link', 3000); if (box) box.focus(); return; }
       BU.codeOpen = false; setWeapon(b.weapon, b.mods); cleanBuild(BU); render();
     },
   };

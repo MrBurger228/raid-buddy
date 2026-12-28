@@ -3,6 +3,7 @@
 'use strict';
 
 window.RB_NET = (() => {
+  const say = (s) => (window.I18N ? I18N.T(s) : s); // перевод приходит вместе с интерфейсом с компьютера
   let pc = PC.load(), db = null;
   const open = () => (db = db || new Promise((res, rej) => {
     const r = indexedDB.open('rb', 1);
@@ -41,7 +42,7 @@ window.RB_NET = (() => {
         const hit = keepIt && await saved(path);
         if (hit) return hit;
         if (path.startsWith('/api/svg')) return fetch(new URL(path, pc.origin).searchParams.get('url')); // схемы карт открыты для всех: хватит интернета
-        throw new TypeError('нет связи с компьютером');
+        throw new TypeError(say('нет связи с компьютером'));
       }
       try {
         const r = await fetch(net.url(path), opt);
@@ -65,7 +66,7 @@ window.RB_NET = (() => {
         // «здесь уже был» относится к рейду: если на компьютере начался новый, старые отметки не нужны
         const ops = q.filter((x) => x.mode === mode).flatMap((x) => x.ops.filter((o) => o.section !== 'lootDone' || (mode === state.settings.gameMode && x.lootRaid === state.progress.lootRaid)));
         const r = await fetch(net.url('/api/progress'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode, ops: Ops.squash(ops) }) });
-        if (r.status === 403) throw Object.assign(new Error('ключ сменили'), { status: 403 }); // остальные отказы не повторяем: очередь не должна застрять
+        if (r.status === 403) throw Object.assign(new Error(say('ключ сменили')), { status: 403 }); // остальные отказы не повторяем: очередь не должна застрять
       }
       // пока отправляли, могли добавиться новые
       localStorage.setItem('rb_ops', JSON.stringify(waiting().slice(q.length)));

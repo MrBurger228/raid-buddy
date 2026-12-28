@@ -2,6 +2,7 @@
 // (второй раз не качаются), а страница может обработать картинку, чтобы стены оставались чёткими.
 const fs = require('fs');
 const path = require('path');
+const { T } = require('./renderer/i18n');
 
 const TILE_RE = /^https:\/\/(assets|maps)\.tarkov\.dev\/maps\/[\w-]+(\.[\w-]+)*\/[\w-]+(\.[\w-]+)*\/\d{1,2}\/\d{1,5}\/\d{1,5}\.png$/;
 const MONTH = 30 * 24 * 3600e3;
@@ -28,7 +29,7 @@ function createTiles(dir, { get = fetch } = {}) {
     }
   }
   return (url) => {
-    if (!TILE_RE.test(String(url))) return Promise.reject(new Error('запрещённый адрес'));
+    if (!TILE_RE.test(String(url))) return Promise.reject(new Error(T('запрещённый адрес')));
     if (!busy.has(url)) {
       const file = path.join(dir, new URL(url).pathname.replace(/^\/maps\//, '').replace(/[^\w.-]/g, '_'));
       busy.set(url, load(url, file).finally(() => busy.delete(url)));

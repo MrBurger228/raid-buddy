@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
 const { execFile } = require('child_process');
+const { T } = require('./renderer/i18n');
 
 const SCREENSHOT_RE = /\d{4}-\d{2}-\d{2}\[\d{2}-\d{2}\]_?(.+) \(\d+\)\.(png|jpg)$/i;
 const POSITION_RE = /(-?\d+\.\d{2}), (-?\d+\.\d{2}), (-?\d+\.\d{2})_?(-?[\d.]\.\d{1,5}), (-?[\d.]\.\d{1,5}), (-?[\d.]\.\d{1,5}), (-?[\d.]\.\d{1,5})/;
@@ -241,7 +242,7 @@ class GameWatcher extends EventEmitter {
       this.logsPath = logsPath;
       this.offsets.clear(); this.pending.clear(); this.currentFolder = null;
       if (logsPath) {
-        this.log(`Логи игры: ${logsPath}`);
+        this.log(T('Логи игры: {0}', logsPath));
         // папку нашли (или поменяли) — подписчик сразу перечитывает историю, а не ждёт перезапуска
         this.emit('logsPath', logsPath);
       }
