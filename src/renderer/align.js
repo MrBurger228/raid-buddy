@@ -33,11 +33,11 @@ const MapAlign = ((FIELDS) => {
     for (let i = 0; i < all.length; i++) h = Math.imul(h ^ all.charCodeAt(i), 0x01000193);
     return (h >>> 0).toString(16).padStart(8, '0');
   }
-  // Сетка сдвигов: w × h узлов через step метров, в каждом пара чисел (вправо, вниз) по 0,1 м
+  // Сетка сдвигов: w × h узлов через step метров, в каждом пара чисел (вправо, вниз) по 0,1 м.
+  // floors — отдельные сетки верхних этажей: этажи одного дома нарисованы с разной ошибкой
   function unpack(k) {
-    const raw = atob(k.data), v = new Int8Array(raw.length);
-    for (let i = 0; i < v.length; i++) v[i] = raw.charCodeAt(i);
-    return { ...k, v };
+    const open = (data) => { const raw = atob(data), v = new Int8Array(raw.length); for (let i = 0; i < v.length; i++) v[i] = raw.charCodeAt(i); return { ...k, floors: null, v }; };
+    return { ...open(k.data), floors: Object.fromEntries(Object.entries(k.floors || {}).map(([id, data]) => [id, open(data)])) };
   }
   const ready = {};
   const field = (nn) => (Object.hasOwn(FIELDS, nn) ? ready[nn] || (ready[nn] = unpack(FIELDS[nn])) : null);
@@ -116,7 +116,7 @@ const MapAlign = ((FIELDS) => {
   }
   // Перевод точек рисунка для группы id: у неё своя поправка (floors) или общая сетка (field). null — двигать нечего
   function mover(fix, f, vb, id) {
-    const k = fix && fix.floors && fix.floors[id], g = fix && fix.field;
+    const k = fix && fix.floors && fix.floors[id], all = fix && fix.field, g = all && all.floors && Object.hasOwn(all.floors, id) ? all.floors[id] : all;
     if (!k && !g) return null;
     return (u, v) => {
       const X = f.x + (u - vb[0]) * f.sx, Y = f.y + (v - vb[1]) * f.sy, [dx, dy] = k ? [shift(k.x, X), shift(k.y, Y)] : fieldShift(g, X, Y);

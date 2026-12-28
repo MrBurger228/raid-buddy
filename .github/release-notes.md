@@ -1,8 +1,11 @@
-**What's new in 1.8.5**
+**What's new in 1.8.6**
 
-Floors are now correct on Streets of Tarkov: your position and every point land on the floor they are really on. Small floor mistakes on Customs, Ground Zero, Factory, Reserve and Shoreline are fixed too.
+Upper floors on Streets of Tarkov are now drawn where their loot, doors and your position are. Each floor of each building is aligned separately.
 
-The Android app can now update itself: tap Update, it downloads the new version and you confirm the installation. Install this APK by hand one last time.
+**Что нового в 1.8.6**
+
+- **Верхние этажи на Улицах Таркова стоят на своих местах.** Стены и комнаты заново подогнаны под точки игры, теперь у каждого дома отдельно по этажам. Например, на 4 этаже Климова 16А ключ и вещи больше не висят рядом с коридором.
+- Первые этажи тоже уточнены. Часть комнат на схеме не нарисована вообще, поэтому отдельные точки всё ещё могут стоять мимо стен.
 
 **Что нового в 1.8.5**
 
