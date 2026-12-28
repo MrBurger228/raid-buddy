@@ -903,6 +903,7 @@ const MapView = (() => {
     mapId = id;
     const m = B.maps[id];
     cfg = m && MapAlign.config(m.nn, m.cfg);
+    if (cfg) cfg = { ...cfg, layers: Floors.refine(m.nn, cfg.layers) };
     const host = $('#leaflet');
     if (schema) schema.free();
     roomDone.clear();
