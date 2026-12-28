@@ -329,7 +329,13 @@ const MapView = (() => {
     const z = size * 0.6 / 24; g.scale(z, z); g.translate(-12, -12);
     g.strokeStyle = hollow ? color : '#0d0e0b'; g.lineWidth = 2.5; g.lineCap = 'round'; g.lineJoin = 'round'; g.stroke(glyph(name));
     g.restore();
-    if (badge) {
+    if (badge === 'ok') { // осмотрено
+      g.translate(r - 1, -r + 1);
+      const b = new Path2D(); b.arc(0, 0, 7.5, 0, 7);
+      g.fillStyle = '#fff'; g.fill(b); g.lineWidth = 1.2; g.strokeStyle = '#0d1012'; g.stroke(b);
+      g.scale(0.48, 0.48); g.translate(-12, -12);
+      g.lineWidth = 4; g.strokeStyle = '#0d1012'; g.stroke(glyph('check'));
+    } else if (badge) {
       const t = badge > 99 ? '99+' : String(badge), bw = 6 + t.length * 6;
       const b = new Path2D(); roundRect(b, r - bw / 2, -r - 6, bw, 13, 6.5);
       g.fillStyle = '#0d1012'; g.fill(b); g.lineWidth = 1; g.strokeStyle = 'rgba(255,255,255,.35)'; g.stroke(b);
@@ -820,7 +826,7 @@ const MapView = (() => {
   // Сколько мест с лутом на каждом этаже: из поиска лута или из включённых слоёв.
   function floorCounts() {
     const n = {}, add = (f, k) => { n[f] = (n[f] || 0) + k; };
-    if (finder) { for (const x of finder.pts) if (!ui.loot.done[LootFinder.keyOf(x.p)]) add(x.f, 1); } else if (map) {
+    if (finder) { for (const x of finder.pts) add(x.f, 1); } else if (map) {
       const st = layersState();
       for (const [g, per] of Object.entries(lootPerFloor)) if (st[g]) for (const [f, k] of Object.entries(per)) add(f, k);
     }
@@ -1231,12 +1237,14 @@ const MapView = (() => {
   }
   const pointIc = (x) => (x.kind === 'pin' ? x.ic : x.kind === 'room' ? 'gem' : x.kind === 'cont' ? contLook(x.cid)[0] : LAYER_IC[LOOT_LAYER[(item(x.items[0].id) || {}).g] || 'l_other']);
   const pointName = (x) => (x.kind === 'pin' ? x.n : x.kind === 'room' ? roomName(x.src) : x.kind === 'cont' ? B.containerNames[x.cid] || T('Контейнер') : `${T('Лежит:')} ` + x.items.slice().sort((a, b) => b.p - a.p).slice(0, 2).map((i) => item(i.id).s).join(', '));
+  // Осмотренные места остаются на карте, у них только галочка.
   // Рисуем только выбранный этаж. Близкие на экране точки сливаются в одну с числом; приблизите — разойдутся.
+  const wasAt = (x) => !!ui.loot.done[LootFinder.keyOf(x.p)];
   function finderDraw() {
     finder.marks.forEach((m) => m.remove()); finder.marks = []; finder.near.clear();
     const z = map.getZoom(), near = 24, cells = new Map(), list = [];
     for (const x of finder.pts) {
-      if (!onFloor(x.p) || ui.loot.done[LootFinder.keyOf(x.p)]) continue;
+      if (!onFloor(x.p)) continue;
       const q = map.project(pos(x.p), z), cx = Math.floor(q.x / near), cy = Math.floor(q.y / near);
       let hit = null;
       for (let i = -1; i <= 1 && !hit; i++) for (let j = -1; j <= 1 && !hit; j++) hit = (cells.get((cx + i) + ':' + (cy + j)) || []).find((c) => Math.hypot(c.q.x - q.x, c.q.y - q.y) < near);
@@ -1247,7 +1255,7 @@ const MapView = (() => {
     for (const c of list.reverse()) { // лучшие рисуем последними — они сверху
       const x = c.pts[0], size = 22 + Math.round(8 * x.t);
       finder.near.set(LootFinder.keyOf(x.p), c.pts);
-      const m = iconDot(x.p, sprite(pointIc(x), LootFinder.color(Math.round(x.t * 12) / 12), size, x.kind === 'cont', c.pts.length > 1 ? c.pts.length : 0), size, true);
+      const m = iconDot(x.p, sprite(pointIc(x), LootFinder.color(Math.round(x.t * 12) / 12), size, x.kind === 'cont', c.pts.every(wasAt) ? 'ok' : c.pts.length > 1 ? c.pts.length : 0), size, true);
       m.bindPopup(() => finderPopup(c.pts), { maxWidth: popWidth() }).addTo(map);
       finder.marks.push(m);
     }
@@ -1267,7 +1275,7 @@ const MapView = (() => {
       + (key ? `<div class="small warn" style="margin-top:6px">${ic('key-round', 'sm')} ${T('Рядом запертая дверь: {0}', esc(key))}</div>` : '')
       // издалека один значок собирает весь дом: одним нажатием его не отмечаем, сначала приближаем
       + (pts.some((x) => LootFinder.dist(x.p, pts[0].p) > 8) ? `<button class="small" style="margin-top:8px" data-act="finderZoom" data-id="${LootFinder.keyOf(pts[0].p)}">${ic('scan-search', 'sm')} ${T('Приблизить')}</button>`
-        : `<button class="small" style="margin-top:8px" data-act="lootDone" data-id="${pts.map((x) => LootFinder.keyOf(x.p)).join(',')}">${ic('check', 'sm')} ${T('Здесь уже был')}</button>`) + ` ${pinBtn(pts[0].p, pointName(pts[0]), pointIc(pts[0]))} ${pointPhotos(pts)}`;
+        : `<button class="small" style="margin-top:8px" data-act="${pts.every(wasAt) ? 'lootUndo' : 'lootDone'}" data-id="${pts.map((x) => LootFinder.keyOf(x.p)).join(',')}">${pts.every(wasAt) ? `${ic('undo-2', 'sm')} ${T('Снять отметку')}` : `${ic('check', 'sm')} ${T('Здесь уже был')}`}</button>`) + ` ${pinBtn(pts[0].p, pointName(pts[0]), pointIc(pts[0]))} ${pointPhotos(pts)}`;
   }
   // Показать все места, собранные в один значок
   function finderZoom(key) {
@@ -1336,9 +1344,9 @@ const MapView = (() => {
     if (s && hasFloors()) setFloor(floorFor(s.p));
     routeFit();
   }
-  function lootDone(keys, at) {
+  function lootDone(keys, at, undo = false) {
     if (at) ui.loot.at = { p: at, seen: lastPosTime() };
-    for (const k of keys) ui.loot.done[k] = 1;
+    for (const k of keys) if (undo) delete ui.loot.done[k]; else ui.loot.done[k] = 1;
     lootSave();
     map.closePopup();
     if (finder) { finderDraw(); if (finder.route) routeRefresh(); else renderLootPane(); renderFloors(); }
@@ -1903,11 +1911,9 @@ function renderLootPane() {
       ${best ? `<div class="small good" style="margin-top:12px">${ic('circle-check', 'sm')} ${T('Это лучшая карта для вашего списка')}</div>` : ''}
       ${top.length ? `<div class="legend-sect" style="margin-top:12px">${T('Где ещё искать')}</div><div class="row">${top.map((x) => `<button class="small" data-act="lootMap" data-id="${x.id}">${esc(mapName(x.id))}${here && x.score > here.score * 1.25 ? ` <span class="good">${T('лучше в {0}×', (x.score / here.score).toFixed(1).replace('.0', '').replace('.', ','))}</span>` : ''}</button>`).join('')}</div>` : ''}`;
   }
-  const done = Object.keys(ui.loot.done).length, hid = f ? f.all.filter((x) => ui.loot.done[LootFinder.keyOf(x.p)]).length : 0;
-  const back = `<button class="small" data-act="lootReset">${ic('rotate-ccw', 'sm')} ${T('Вернуть облутанное')}</button>`;
+  const done = Object.keys(ui.loot.done).length;
   $('#lootDyn').innerHTML = `<div class="pchips">${chips}</div>
-    <div class="row" style="margin-top:8px">${quick}<button class="small" data-act="lootSwitch">${ic(ui.loot.on ? 'eye-off' : 'eye', 'sm')} ${ui.loot.on ? T('Пауза') : T('Включить поиск')}</button><button class="small" data-act="poolClear">${ic('trash-2', 'sm')} ${T('Очистить')}</button>${done && !hid ? back : ''}</div>
-    ${hid ? `<div class="hint neutral small" style="margin-top:10px">${ic('eye-off', 'sm')}<div>${T('Скрыто мест, где вы отметили «Здесь уже был»: {0}. В новом рейде они вернутся сами.', hid)}<div style="margin-top:6px">${back}</div></div></div>` : ''}
+    <div class="row" style="margin-top:8px">${quick}<button class="small" data-act="lootSwitch">${ic(ui.loot.on ? 'eye-off' : 'eye', 'sm')} ${ui.loot.on ? T('Пауза') : T('Включить поиск')}</button><button class="small" data-act="poolClear">${ic('trash-2', 'sm')} ${T('Очистить')}</button>${done ? `<button class="small" data-act="lootReset">${ic('rotate-ccw', 'sm')} ${T('Снять все отметки')}</button>` : ''}</div>
     ${main}
     <div class="muted small" style="margin-top:12px">${T('Шанс — оценка: он выше там, где контейнер стоит чаще и список возможных предметов короче. Показаны все возможные места, в рейде занята только часть. Точных цифр разработчики игры не публикуют.')}</div>`;
   renderSide();
@@ -2893,6 +2899,7 @@ document.addEventListener('click', (e) => {
     lootSwitch: () => { ui.loot.on = !ui.loot.on; lootSave(); MapView.finderRefresh(); },
     lootReset: () => { ui.loot.done = {}; lootSave(); MapView.finderRefresh(); },
     lootDone: () => MapView.lootDone(id.split(',')),
+    lootUndo: () => MapView.lootDone(id.split(','), null, true),
     finderZoom: () => MapView.finderZoom(id),
     lootMap: () => { ui.map.mapId = id; ui.map.floor = null; render(); },
     routeToggle: () => { ui.loot.route = !ui.loot.route; lootSave(); MapView.finderRefresh(); if (ui.loot.route) { if (PHONE()) setSide(false); MapView.routeStart(); } },
