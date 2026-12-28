@@ -8,5 +8,14 @@ fs.copyFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'icon.png'),
 fs.mkdirSync(path.join(www, 'static'), { recursive: true });
 fs.copyFileSync(path.join(www, 'icon.png'), path.join(www, 'static', 'icon.png'));
 fs.copyFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'icons.js'), path.join(www, 'icons.js'));
+fs.copyFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'i18n.js'), path.join(www, 'i18n.js'));
+// Переводы страницы подключения. Язык — тот, что был на компьютере в прошлый раз. До первого подключения английский;
+// у тех, кто подключался ещё до появления языков, русский.
+const { LANGS } = require('../../src/renderer/i18n');
+const dicts = Object.fromEntries(Object.keys(LANGS).map((l) => [l, l === 'ru' ? {} : require(`../../src/lang/connect/${l}.json`)]));
+fs.writeFileSync(path.join(www, 'lang.js'), `window.RB_LANG = ((dicts) => {
+  const lang = localStorage.getItem('rb_lang') || (localStorage.getItem('rb_pc') ? 'ru' : 'en');
+  return { lang: dicts[lang] ? lang : 'en', dict: dicts[lang] || dicts.en };
+})(${JSON.stringify(dicts)});\n`);
 fs.writeFileSync(path.join(www, 'version.js'), `window.APP_VERSION = ${JSON.stringify(require('../../package.json').version)};\n`);
 console.log('www готов');

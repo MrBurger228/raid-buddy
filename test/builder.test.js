@@ -3,11 +3,12 @@ const vm = require('vm'), fs = require('fs'), assert = require('assert');
 const R = require('path').join(__dirname, '..') + '/';
 const fx = require(R + 'test/fixture'); const { buildBuilder } = require(R + 'src/data');
 const raw = fx.raw(); const bundle = fx.bundle();
-const ctx = { console, B: bundle, S: { settings: {}, progress: {} }, btoa: (s) => Buffer.from(s, 'binary').toString('base64'), atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+const { T: tr, plural } = require(R + 'src/renderer/i18n');
+const ctx = { console, T: tr, plural, B: bundle, S: { settings: {}, progress: {} }, btoa: (s) => Buffer.from(s, 'binary').toString('base64'), atob: (s) => Buffer.from(s, 'base64').toString('binary'),
   fleaPrice: (it) => (it.t && it.t.includes('noFlea')) ? null : (it.avg || it.low || null), trader: (id) => bundle.traders[id] || { name: '?' }, item: (id) => bundle.items[id] };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(R + 'src/renderer/builder.js', 'utf8') + '\n;this.T={BU,fitParts,stats,autoBuild,buildCode,readCode,matchingPreset,conflictWith,cleanBuild,setBD:(d)=>{BD=d}}', ctx);
-const T = ctx.T; T.setBD(JSON.parse(JSON.stringify(buildBuilder(raw.items))));
+vm.runInContext(fs.readFileSync(R + 'src/renderer/builder.js', 'utf8') + '\n;this.API={BU,fitParts,stats,autoBuild,buildCode,readCode,matchingPreset,conflictWith,cleanBuild,setBD:(d)=>{BD=d}}', ctx);
+const T = ctx.API; T.setBD(JSON.parse(JSON.stringify(buildBuilder(raw.items))));
 const BU = T.BU; BU.weapon = fx.AK; BU.mods = T.fitParts(fx.AK, [...JSON.parse(JSON.stringify(buildBuilder(raw.items))).presets[fx.AK_PRESET].parts]);
 assert.strictEqual(Object.keys(BU.mods).length, 8, JSON.stringify(BU.mods));
 assert.strictEqual(BU.mods['s_gas/s_hg'], fx.MOD.hg);

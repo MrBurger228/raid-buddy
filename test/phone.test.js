@@ -32,7 +32,7 @@ assert.deepStrictEqual([p.pool, p.loot, p.fav, p.settings], [{ a: true }, { rout
   }
   assert.strictEqual((await ask(own, '/api/state', app)).code, 403, 'окну на компьютере приложение телефона не нужно');
   const shell = JSON.parse((await ask(phone, '/api/shell?t=key', app)).body);
-  assert(shell.js.length >= 7 && shell.css.length === 2 && Object.keys(shell.fonts).length === 4 && /id="view"/.test(shell.body) && !/<script/.test(shell.body));
+  assert(shell.js.length >= 7 && shell.css.length === 2 && Object.keys(shell.fonts).length === 5 && /id="view"/.test(shell.body) && !/<script/.test(shell.body));
   assert.deepStrictEqual(JSON.parse((await ask(phone, '/api/shell?t=key&rev=' + shell.rev, app)).body), { rev: shell.rev, same: true });
   phone.close(); own.close();
   console.log('Проверка связи с телефоном пройдена');

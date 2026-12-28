@@ -4,6 +4,7 @@
 // а адрес «комнаты» тоже выводится из кода и ничего о нём не говорит.
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
+const { T } = require('./renderer/i18n');
 
 // Отправляем сразу во все брокеры и получаем из всех: если один не работает, отряд не развалится.
 const BROKERS = [
@@ -64,7 +65,7 @@ function cleanPos(p) {
 }
 function cleanState(m) {
   return {
-    name: str(m.n, 24) || 'Боец',
+    name: str(m.n, 24) || T('Боец'),
     mapId: isId(m.map) ? m.map : null,
     phase: ['menu', 'loading', 'raid'].includes(m.ph) ? m.ph : 'menu',
     pos: cleanPos(m.pos),
@@ -125,7 +126,7 @@ class BrokerLink {
   connect() {
     if (this.closed) return;
     const WS = globalThis.WebSocket;
-    if (!WS) { this.log('Отряд: в этой версии нет WebSocket'); return; }
+    if (!WS) { this.log(T('Отряд: в этой версии нет WebSocket')); return; }
     let ws;
     try { ws = new WS(this.url, ['mqtt']); } catch (e) { this.schedule(); return; }
     this.ws = ws; this.buf = Buffer.alloc(0);
@@ -191,7 +192,7 @@ class Squad extends EventEmitter {
 
   join(code) {
     const c = normalizeCode(code);
-    if (!c) throw new Error('Неверный код отряда: нужно 12 букв и цифр, например ABCD-EFGH-JKLM');
+    if (!c) throw new Error(T('Неверный код отряда: нужно 12 букв и цифр, например ABCD-EFGH-JKLM'));
     if (this.code === c) return c;
     this.leave(true);
     this.code = c;
@@ -200,7 +201,7 @@ class Squad extends EventEmitter {
     this.links = this.transport ? [this.transport(this.topic, onMsg)] : this.brokers.map((u) => new BrokerLink(u, this.topic, onMsg, this.log));
     clearInterval(this.tick);
     this.tick = setInterval(() => { this.prune(); this.sendState(); }, HEARTBEAT_MS);
-    this.log(`Отряд: подключаюсь (${c.slice(0, 4)}-…)`);
+    this.log(T('Отряд: подключаюсь ({0}-…)', c.slice(0, 4)));
     this.changed();
     return c;
   }
@@ -211,7 +212,7 @@ class Squad extends EventEmitter {
     for (const l of this.links) l.close();
     this.links = []; this.code = null; this.members.clear(); this.marks.clear();
     clearInterval(this.tick); clearTimeout(this.sendTimer);
-    if (!silent) { this.log('Отряд: вы вышли из отряда'); this.changed(); }
+    if (!silent) { this.log(T('Отряд: вы вышли из отряда')); this.changed(); }
   }
 
   publish(msg) {
@@ -237,10 +238,10 @@ class Squad extends EventEmitter {
   }
 
   addMark({ mapId, x, y, z, text }) {
-    if (!this.code) throw new Error('Вы не в отряде');
+    if (!this.code) throw new Error(T('Вы не в отряде'));
     const m = { mid: crypto.randomBytes(5).toString('hex'), map: mapId, x, y, z, text: str(text, 60) };
     const clean = this.acceptMark(this.memberId, m, Date.now());
-    if (!clean) throw new Error('Неверная метка');
+    if (!clean) throw new Error(T('Неверная метка'));
     this.publish({ k: 'mk', ...m });
     this.changed();
     return clean;
@@ -266,7 +267,7 @@ class Squad extends EventEmitter {
   }
 
   receive(buf, link) {
-    if (buf === null) { this.log(`Отряд: связь через ${new URL(link.url || 'wss://local').hostname} есть`); this.sendState(); this.publish({ k: 'hi' }); this.changed(); return; }
+    if (buf === null) { this.log(T('Отряд: связь через {0} есть', new URL(link.url || 'wss://local').hostname)); this.sendState(); this.publish({ k: 'hi' }); this.changed(); return; }
     if (buf === undefined) { this.changed(); return; }
     const m = open(this.key, this.topic, buf);
     if (!m || !isId(m.id) || m.id === this.memberId) return;
@@ -282,7 +283,7 @@ class Squad extends EventEmitter {
     if (!mem && m.k !== 'bye') {
       if (this.members.size >= MAX_MEMBERS) return;
       const used = new Set([...this.members.values()].map((x) => x.color));
-      mem = { id: m.id, color: COLORS.find((c) => !used.has(c)) || COLORS[this.members.size % COLORS.length], seen: 0, name: 'Боец', tasks: [] };
+      mem = { id: m.id, color: COLORS.find((c) => !used.has(c)) || COLORS[this.members.size % COLORS.length], seen: 0, name: T('Боец'), tasks: [] };
       this.members.set(m.id, mem);
     }
     if (m.k === 'bye') { this.members.delete(m.id); this.changed(); return; }

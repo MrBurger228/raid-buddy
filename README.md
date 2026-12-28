@@ -1,5 +1,7 @@
 # Raid Buddy — бесплатный помощник для Escape from Tarkov
 
+Free companion app for Escape from Tarkov: live map position, quests, loot, prices, hideout and phone sync. Interface in English, German, French, Kazakh and Russian.
+
 Своя замена платным компаньонам вроде RaidOS. Игру не трогает: читает только текстовые логи EFT и имена скриншотов, ничего не рисует поверх игры и не изменяет файлы игры.
 
 ## Что умеет
@@ -17,17 +19,20 @@
 - **Сборка оружия:** выберите оружие и ставьте детали в слоты, как в игре: видно эргономику, отдачу, вес и цену сборки, детали, которые не ставятся вместе, заводские сборки. Кнопки «Минимум отдачи» и «Максимум эргономики» собирают за вас. Сборки можно сохранять и отправлять другу кодом. Картинки оружия и деталей — оригинальные изображения из игры с tarkov.dev. Картинка оружия наклоняется за мышкой, по клику открывается крупно (колесо мыши — масштаб).
 - **Места с фото** на всех картах: где лежит ключ, какую дверь он открывает и что за ней, документы, места квестов и выходы. Фото листаются, увеличиваются и работают без интернета. Видно, подтверждена ли точка вторым источником.
 - **Телефон:** включите в настройках и отсканируйте QR-код. В той же Wi-Fi сети откроется то же приложение с живой позицией на карте. Приложение для Android после первого подключения работает и без компьютера: помнит карты, квесты и отметки с последнего раза.
+- **Пять языков:** английский (стоит по умолчанию), русский, немецкий, французский и казахский. Выбирается на первом экране и в «Настройках», телефон берёт язык с компьютера.
 - PvP и PvE хранятся раздельно, режим определяется по логам игры.
 
 Данные и цены берутся из открытого бесплатного API [tarkov.dev](https://tarkov.dev/api) и кэшируются на диске.
 
-Схемы карт: [tarkov-dev-svg-maps](https://github.com/the-hideout/tarkov-dev-svg-maps) (Shebuka и участники), лицензия [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Снимки этажей для режима «Спутник» и комнат внутри зданий загружаются с tarkov.dev. В этом репозитории ни схем, ни снимков нет.
+Переводы лежат в `src/lang`: ключ — русская строка из кода. Чего не хватает, покажет `SHOW=1 node tools/lang-keys.js`.
+
+Схемы карт: [tarkov-dev-svg-maps](https://github.com/the-hideout/tarkov-dev-svg-maps) (Shebuka и участники), лицензия [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Снимки этажей для режима «Спутник» и комнат внутри зданий загружаются с tarkov.dev. В этом репозитории ни схем, ни снимков нет. Схемы нарисованы от руки, поэтому программа при показе сдвигает их под координаты игры: поправки измерены нами и лежат в `src/renderer/align.js`.
 
 Содержимое контейнеров (`src/data/container-loot.json`), условия выходов (`src/extracts.js`) и лут за дверями под ключ (`src/data/locked-rooms.json`) — из [Escape from Tarkov Wiki](https://escapefromtarkov.fandom.com), лицензия данных [CC BY-NC-SA](https://creativecommons.org/licenses/by-nc-sa/3.0/). Обновить: `node tools/update-container-loot.js`, `node tools/update-locked-rooms.js`.
 
 Как часто контейнеры стоят на своих местах (`src/data/container-spawn.json`) — средние значения по статистике [Single Player Tarkov](https://github.com/sp-tarkov/server-csharp), лицензия [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Обновить: `node tools/update-container-spawn.js`.
 
-Места с фото (`src/data/places`) — где лежат ключи и документы, какие двери они открывают, выходы и квесты. Координаты из tarkov.dev, описания и отметки из [Escape from Tarkov Wiki](https://escapefromtarkov.fandom.com) (тексты [CC BY-NC-SA](https://creativecommons.org/licenses/by-nc-sa/3.0/)). Источник фото — [Escape from Tarkov Wiki](https://escapefromtarkov.fandom.com) и её участники. Это снимки игры © Battlestate Games. В самом репозитории их нет: они лежат архивами по картам в релизе [photos-1](https://github.com/MrBurger228/raid-buddy/releases/tag/photos-1), программа скачивает архив карты при первом фото и хранит на вашем диске. Собрать архивы: `node tools/photo-packs.js <папка с фото> <папка для архивов>`. Автор и ссылка на каждое фото — в приложении, экран «Источники». Контуры опасных зон (`src/data/danger-zones.json`) — со схем tarkov-dev-svg-maps. Обновить после патча: `node tools/update-places.js` (качает только изменившиеся страницы и печатает отчёт), добавить карту: `node tools/update-places.js <карта>`.
+Места с фото (`src/data/places`) — где лежат ключи и документы, какие двери они открывают, выходы и квесты. Координаты из tarkov.dev, описания и отметки из [Escape from Tarkov Wiki](https://escapefromtarkov.fandom.com) (тексты [CC BY-NC-SA](https://creativecommons.org/licenses/by-nc-sa/3.0/)). Источник фото — [Escape from Tarkov Wiki](https://escapefromtarkov.fandom.com), [русская вики](https://escapefromtarkov.fandom.com/ru) и их участники. Это снимки игры © Battlestate Games. В самом репозитории их нет: они лежат архивами по картам в релизах [photos-1](https://github.com/MrBurger228/raid-buddy/releases/tag/photos-1) и [photos-2](https://github.com/MrBurger228/raid-buddy/releases/tag/photos-2), программа скачивает архив карты при первом фото и хранит на вашем диске. Собрать архив только с новыми фото: `node tools/photo-packs.js <папка с фото> <папка для архивов> <номер релиза>`. Автор и ссылка на каждое фото — в приложении, экран «Источники». Контуры опасных зон (`src/data/danger-zones.json`) — со схем tarkov-dev-svg-maps. Обновить после патча: `node tools/update-places.js` (качает только изменившиеся страницы и печатает отчёт), добавить карту: `node tools/update-places.js <карта>`.
 
 ## Запуск
 

@@ -1,13 +1,16 @@
 // Загрузка игровых данных из бесплатного API tarkov.dev (https://tarkov.dev/api),
-// перевод на русский, кэш на диске и сборка компактного «бандла» для интерфейса.
+// перевод на язык программы, кэш на диске и сборка компактного «бандла» для интерфейса.
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const { markExtracts } = require('./extracts');
+const { I18N, localPlaces } = require('./lang');
+const { T } = I18N;
 
 const API = 'https://json.tarkov.dev';
 const MAPS_JSON_URL = 'https://raw.githubusercontent.com/the-hideout/tarkov-dev/main/src/data/maps.json';
-const LANG = 'ru';
+// Казахского в самой игре нет: названия предметов, карт и квестов берём русские.
+const gameLang = () => (I18N.lang === 'kk' ? 'ru' : I18N.lang);
 
 // Поля, значения которых являются ключами перевода.
 const TRANSLATABLE = new Set([
@@ -61,21 +64,29 @@ class DataManager {
       return json;
     } catch (err) {
       if (stat) {
-        this.log(`Не удалось обновить ${url} (${err.message}), использую кэш`);
+        this.log(T('Не удалось обновить {0} ({1}), использую кэш', url, err.message));
         return JSON.parse(fs.readFileSync(file, 'utf8'));
       }
-      throw new Error(`Не удалось скачать ${url}: ${err.message}`);
+      throw Object.assign(new Error(T('Не удалось скачать {0}: {1}', url, err.message)), { offline: true });
     }
   }
 
   async endpoint(mode, name, maxAgeMs, staleOk) {
     const [base, tr] = await Promise.all([
       this.fetchJson(`${API}/${mode}/${name}`, `${mode}_${name}`, maxAgeMs, staleOk),
-      this.fetchJson(`${API}/${mode}/${name}_${LANG}`, `${mode}_${name}_${LANG}`, 24 * 3600e3, staleOk)
-        .catch(() => ({ data: {} })),
+      this.fetchJson(`${API}/${mode}/${name}_${gameLang()}`, `${mode}_${name}_${gameLang()}`, 24 * 3600e3, staleOk)
+        .catch(() => this.otherNames(mode, name)),
     ]);
     if (name === 'maps') markExtracts(base.data.maps); // до перевода: условия ищем по внутренним именам
     return translate(base.data, tr.data || {}, '');
+  }
+
+  // Язык сменили без интернета: названия на прежнем языке лучше, чем внутренние имена
+  otherNames(mode, name) {
+    for (const l of Object.keys(I18N.LANGS)) {
+      try { return JSON.parse(fs.readFileSync(this.cachePath(`${mode}_${name}_${l}`), 'utf8')); } catch { /* такого нет */ }
+    }
+    return { data: {} };
   }
 
   async mapsConfig() {
@@ -103,7 +114,7 @@ class DataManager {
     bundle.mode = mode;
     bundle.updated = new Date().toISOString();
     let builderJson = null;
-    try { builderJson = JSON.stringify(buildBuilder(items)); } catch (e) { this.log(`Сборщик оружия: ${e.message}`); }
+    try { builderJson = JSON.stringify(buildBuilder(items)); } catch (e) { this.log(T('Сборщик оружия: {0}', e.message)); }
     return { json: JSON.stringify(bundle), builderJson, stale: this.sawStale };
   }
 
@@ -114,12 +125,12 @@ class DataManager {
       try { ({ Worker } = require('worker_threads')); } catch (e) { reject(e); return; }
       let w;
       try {
-        w = new Worker(path.join(__dirname, 'data-worker.js'), { workerData: { cacheDir: this.cacheDir, mode, opts } });
+        w = new Worker(path.join(__dirname, 'data-worker.js'), { workerData: { cacheDir: this.cacheDir, mode, opts, lang: I18N.lang } });
       } catch (e) { reject(e); return; }
       w.on('message', (m) => {
         if (m.log) this.log(m.log);
         if (m.result) resolve(m.result);
-        if (m.error) reject(new Error(m.error));
+        if (m.error) reject(Object.assign(new Error(m.error), { offline: m.offline }));
       });
       w.on('error', reject);
       w.on('exit', (code) => { if (code) reject(new Error(`worker exit ${code}`)); });
@@ -127,13 +138,15 @@ class DataManager {
   }
 
   async load(mode, opts = {}) {
+    const lang = I18N.lang;
     let result;
     try {
       result = await this.buildInWorker(mode, opts);
     } catch (err) {
-      if (/Не удалось скачать/.test(err.message)) throw err;
+      if (err.offline) throw err;
       result = await this.build(mode, opts); // запасной путь без отдельного потока
     }
+    if (lang !== I18N.lang) return this.load(mode, opts); // пока собирали, сменили язык
     this.bundleJson[mode] = result.json;
     this.bundleGz[mode] = null;
     this.builderJson = this.builderJson || {};
@@ -141,9 +154,12 @@ class DataManager {
     if (result.builderJson) { this.builderJson[mode] = result.builderJson; this.builderGz[mode] = null; }
     this.bundles[mode] = JSON.parse(result.json);
     const b = this.bundles[mode];
-    this.log(`Данные (${mode}) загружены${result.stale ? ' из кэша' : ''}: ${Object.keys(b.items).length} предметов, ${Object.keys(b.tasks).length} квестов`);
+    this.log(T('Данные ({0}) загружены{1}: {2} предметов, {3} квестов', mode, result.stale ? ` ${T('из кэша')}` : '', Object.keys(b.items).length, Object.keys(b.tasks).length));
     return { bundle: b, stale: result.stale };
   }
+
+  // Сменили язык: собранное на прежнем больше не нужно, файлы на диске остаются
+  forget() { for (const k of ['bundles', 'bundleJson', 'bundleGz', 'builderJson', 'builderGz']) this[k] = {}; }
 
   gz(mode) {
     if (!this.bundleGz[mode] && this.bundleJson[mode]) this.bundleGz[mode] = zlib.gzipSync(this.bundleJson[mode], { level: 6 });
@@ -381,7 +397,7 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
 
   const flea = items.fleaMarket || {};
   return {
-    traders: outTraders, items: outItems, tasks: outTasks, questItems, mobs, maps: outMaps, containerNames, containerKinds, contLoot, lootIds, stations, places: PLACES,
+    traders: outTraders, items: outItems, tasks: outTasks, questItems, mobs, maps: outMaps, containerNames, containerKinds, contLoot, lootIds, stations, places: localPlaces(PLACES),
     flea: { minLevel: flea.minPlayerLevel, fee: [flea.sellOfferFeeRate, flea.sellRequirementFeeRate] },
     collectorTask: '5c51aac186f77432ea65c552',
     goons: (maps.goonReports || []).slice(0, 10).map((g) => ({ map: g.map && (g.map.id || g.map), t: Number(g.timestamp) || Date.parse(g.timestamp) || null })),
@@ -390,26 +406,26 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
 
 // ---------- Сборщик оружия ----------
 // Понятные названия слотов (в игре они сокращены: «Газ.кам.», «Ств.кор.»), по nameId слота.
-const SLOT_RU = {
-  mod_gas_block: 'Газовая камора', mod_launcher: 'Подствольник', mod_muzzle: 'Дульное устройство', mod_pistol_grip: 'Пистолетная рукоятка',
-  mod_reciever: 'Крышка ствольной коробки', mod_receiver: 'Ствольная коробка', mod_sight_rear: 'Целик', mod_sight_front: 'Мушка', mod_stock: 'Приклад',
-  mod_magazine: 'Магазин', mod_mount: 'Крепление', mod_charge: 'Рукоятка затвора', mod_barrel: 'Ствол', mod_handguard: 'Цевьё',
-  mod_scope: 'Прицел', mod_tactical: 'Тактическое устройство', mod_foregrip: 'Передняя рукоятка', mod_bipod: 'Сошки',
-  mod_nvg: 'Ночное видение', mod_flashlight: 'Фонарь', mod_equipment: 'Оборудование', mod_pistolgrip: 'Пистолетная рукоятка',
-  mod_stock_akms: 'Приклад', mod_hammer: 'Курок', mod_trigger: 'Спусковой крючок', mod_catch: 'Затворная задержка', mod_tactical_2: 'Тактическое устройство',
-};
-function slotName(sl) {
+const slotNames = () => ({
+  mod_gas_block: T('Газовая камора'), mod_launcher: T('Подствольник'), mod_muzzle: T('Дульное устройство'), mod_pistol_grip: T('Пистолетная рукоятка'),
+  mod_reciever: T('Крышка ствольной коробки'), mod_receiver: T('Ствольная коробка'), mod_sight_rear: T('Целик'), mod_sight_front: T('Мушка'), mod_stock: T('Приклад'),
+  mod_magazine: T('Магазин'), mod_mount: T('Крепление'), mod_charge: T('Рукоятка затвора'), mod_barrel: T('Ствол'), mod_handguard: T('Цевьё'),
+  mod_scope: T('Прицел'), mod_tactical: T('Тактическое устройство'), mod_foregrip: T('Передняя рукоятка'), mod_bipod: T('Сошки'),
+  mod_nvg: T('Ночное видение'), mod_flashlight: T('Фонарь'), mod_equipment: T('Оборудование'), mod_pistolgrip: T('Пистолетная рукоятка'),
+  mod_stock_akms: T('Приклад'), mod_hammer: T('Курок'), mod_trigger: T('Спусковой крючок'), mod_catch: T('Затворная задержка'), mod_tactical_2: T('Тактическое устройство'),
+});
+function slotName(sl, names) {
   const base = String(sl.nameId || '').toLowerCase().replace(/_\d{3}$/, '').replace(/_\d$/, '');
-  return SLOT_RU[base] || SLOT_RU[String(sl.nameId || '').toLowerCase()] || sl.name || sl.nameId || 'Слот';
+  return names[base] || names[String(sl.nameId || '').toLowerCase()] || sl.name || sl.nameId || T('Слот');
 }
 const MOD_TYPES = new Set(['ItemPropertiesWeaponMod', 'ItemPropertiesScope', 'ItemPropertiesMagazine', 'ItemPropertiesBarrel']);
 const r3 = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : 0);
 
 function buildBuilder(items) {
   const all = items.items || {};
-  const cats = items.itemCategories || {};
+  const cats = items.itemCategories || {}, names = slotNames();
   const slotsOf = (p) => (p && Array.isArray(p.slots) ? p.slots : []).map((sl) => ({
-    id: sl.id, n: slotName(sl), req: !!sl.required,
+    id: sl.id, n: slotName(sl, names), req: !!sl.required,
     items: ((sl.filters && sl.filters.allowedItems) || []).filter((id) => all[id]),
   })).filter((sl) => sl.items.length);
   const weapons = {}, mods = {}, presets = {};

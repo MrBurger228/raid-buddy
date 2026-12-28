@@ -1,7 +1,7 @@
 {
   "name": "raid-buddy",
   "productName": "Raid Buddy",
-  "version": "1.8.2",
+  "version": "1.9.0",
   "description": "Бесплатный помощник для Escape from Tarkov: карта с позицией, квесты, цены, хайдаут, Каппа",
   "main": "src/main.js",
   "author": "MrBurger228",
@@ -61,9 +61,11 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Raid Buddy",
       "installerLanguages": [
-        "ru_RU"
+        "en_US",
+        "ru_RU",
+        "de_DE",
+        "fr_FR"
       ],
-      "language": "1049",
       "artifactName": "RaidBuddy-Setup-${version}.${ext}",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false

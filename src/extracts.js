@@ -3,6 +3,9 @@
 // Ключи — внутренние имена выходов из данных игры, они не меняются от языка.
 // s — короткая подпись под значком, t — что сделать, ic — значок, items — что взять с собой,
 // outside — выход на скале, к этажам зданий не относится.
+// Тексты здесь по-русски: на язык программы их переводит localize, когда собирается карта.
+const { T } = require('./renderer/i18n');
+
 const FREE = null;
 const FLARE = { s: 'Ракета', ic: 'flame', t: 'Встаньте в зону сигнала у выхода и выстрелите зелёной ракетой в небо. Одной ракеты хватает на всю группу.', items: ['6217726288ed9f0845317459'] };
 const COOP = { s: 'С Диким', ic: 'users', t: 'Совместный выход: ЧВК и игрок-Дикий должны выйти вместе.' };
@@ -12,7 +15,7 @@ const NOBAG = { s: 'Без рюкзака', ic: 'backpack', t: 'Рюкзак н�
 const FACTORY_KEY = { s: 'Ключ', ic: 'key-round', t: 'Дверь к выходу заперта.', items: ['5448ba0b4bdc2d02308b456c'] };
 const UNKNOWN = { s: 'Не проверен', ic: 'circle-help', t: 'На вики этого выхода сейчас нет: возможно, он закрыт или работает не всегда. Идите сюда, только если он есть в вашем списке выходов.', unknown: true };
 const power = (t) => ({ s: 'Рычаг', ic: 'zap', t });
-const train = (from, to) => ({ s: 'Поезд', ic: 'train-front', t: `Приходит, когда до конца рейда остаётся ${from}–${to} минут, и стоит 7 минут. За минуту до отправления даёт один гудок.` });
+const train = (from, to) => ({ s: 'Поезд', ic: 'train-front', t: 'Приходит, когда до конца рейда остаётся {0}–{1} минут, и стоит 7 минут. За минуту до отправления даёт один гудок.', args: [from, to] });
 
 const RULES = {
   factory: { 'Gate m': FACTORY_KEY, Cellars: FACTORY_KEY, 'Gate 3': FREE, 'Gate 0': FREE, Gate_o: FREE },
@@ -77,6 +80,12 @@ function faction(maps, m, e) {
   return same ? same.faction : undefined;
 }
 
+function localize(c) {
+  if (!c) return c;
+  const { args = [], ...cond } = c;
+  return { ...cond, s: T(c.s), t: T(c.t, ...args) };
+}
+
 function markExtracts(maps) {
   const list = Object.values(maps || {});
   for (const m of list) {
@@ -84,7 +93,7 @@ function markExtracts(maps) {
     for (const e of m.extracts || []) {
       e.id = e.name;
       e.faction = faction(list, m, e);
-      if (e.faction !== 'scav') e.cond = condition(m.normalizedName, e);
+      if (e.faction !== 'scav') e.cond = localize(condition(m.normalizedName, e));
     }
   }
 }

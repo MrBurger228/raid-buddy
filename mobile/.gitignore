@@ -2,5 +2,7 @@ node_modules/
 www/jsQR.js
 www/icon.png
 www/icons.js
+www/i18n.js
+www/lang.js
 www/version.js
 www/static/

@@ -1,6 +1,7 @@
 // Автообновления из релизов GitHub (MrBurger228/raid-buddy).
 // Установленная версия обновляется сама; портативная только сообщает о новой версии и даёт ссылку.
 const { app } = require('electron');
+const { T } = require('./renderer/i18n');
 
 const REPO = 'MrBurger228/raid-buddy';
 const isPortable = () => !!process.env.PORTABLE_EXECUTABLE_DIR;
@@ -14,8 +15,8 @@ function newer(a, b) {
 // Понятная короткая причина вместо стека и заголовков GitHub.
 function short(e) {
   const m = String((e && e.message) || e || '');
-  if (/\b404\b/.test(m)) return 'страница релизов недоступна (репозиторий закрыт?)';
-  if (/ENOTFOUND|ETIMEDOUT|ECONNRESET|ERR_INTERNET|net::/.test(m)) return 'нет связи с GitHub';
+  if (/\b404\b/.test(m)) return T('страница релизов недоступна (репозиторий закрыт?)');
+  if (/ENOTFOUND|ETIMEDOUT|ECONNRESET|ERR_INTERNET|net::/.test(m)) return T('нет связи с GitHub');
   return m.split('\n')[0].slice(0, 160);
 }
 let lastErr = '';
@@ -34,12 +35,12 @@ function createUpdater({ log, broadcast, enabled, beforeInstall }) {
       autoUpdater.logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
       autoUpdater.on('checking-for-update', () => set({ state: 'checking' }));
       autoUpdater.on('update-not-available', () => set({ state: 'latest' }));
-      autoUpdater.on('update-available', (i) => { log(`Найдена новая версия ${i.version}, скачиваю`); set({ state: 'downloading', version: i.version, percent: 0 }); });
+      autoUpdater.on('update-available', (i) => { log(T('Найдена новая версия {0}, скачиваю', i.version)); set({ state: 'downloading', version: i.version, percent: 0 }); });
       autoUpdater.on('download-progress', (p) => set({ state: 'downloading', percent: Math.round(p.percent) }));
-      autoUpdater.on('update-downloaded', (i) => { log(`Версия ${i.version} скачана — установится при перезапуске`); set({ state: 'ready', version: i.version }); });
-      autoUpdater.on('error', (e) => { const m = short(e); if (m !== lastErr) log(`Обновления: ${m}`); lastErr = m; set({ state: 'error', error: m }); });
+      autoUpdater.on('update-downloaded', (i) => { log(T('Версия {0} скачана — установится при перезапуске', i.version)); set({ state: 'ready', version: i.version }); });
+      autoUpdater.on('error', (e) => { const m = short(e); if (m !== lastErr) log(T('Обновления: {0}', m)); lastErr = m; set({ state: 'error', error: m }); });
     } catch (e) {
-      log(`Модуль обновлений не загрузился: ${e.message}`);
+      log(T('Модуль обновлений не загрузился: {0}', e.message));
       autoUpdater = null;
     }
   }
@@ -48,7 +49,7 @@ function createUpdater({ log, broadcast, enabled, beforeInstall }) {
     set({ state: 'checking' });
     try {
       const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { 'User-Agent': 'RaidBuddy', Accept: 'application/vnd.github+json' } });
-      if (!res.ok) throw new Error(`GitHub ответил ${res.status}`);
+      if (!res.ok) throw new Error(T('GitHub ответил {0}', res.status));
       const rel = await res.json();
       const asset = (rel.assets || []).find((a) => /Portable.*\.exe$/i.test(a.name));
       if (newer(rel.tag_name, app.getVersion())) set({ state: 'manual', version: rel.tag_name.replace(/^v/, ''), url: asset ? asset.browser_download_url : rel.html_url });

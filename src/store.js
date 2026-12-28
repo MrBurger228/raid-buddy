@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 const DEFAULT_SETTINGS = {
+  lang: 'en',                 // язык программы: en | ru | de | fr | kk (список в renderer/i18n.js)
   gameMode: 'regular',        // regular (PvP) | pve
   autoGameMode: true,         // переключать режим по логам игры
   playerLevel: 1,
@@ -69,6 +70,8 @@ class Store {
     let raw = {};
     try { raw = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { /* первый запуск */ }
     this.settings = { ...DEFAULT_SETTINGS, ...(raw.settings || {}) };
+    // до версии 1.9.0 программа была только на русском: после обновления язык не меняем
+    if (raw.settings && !raw.settings.lang) this.settings.lang = 'ru';
     if (!this.settings.phoneToken) {
       this.settings.phoneToken = require('crypto').randomBytes(9).toString('base64url');
     }
