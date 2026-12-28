@@ -73,17 +73,24 @@ async function pages(lang, titles) {
   return out;
 }
 
-// Сведения о картинках: адрес, размер, кто загрузил, своя лицензия (если на странице файла она указана)
+// Сведения о картинках: адрес, размер, кто загрузил, своя лицензия (если на странице файла она указана).
+// Ищем в английской вики, остальное — в русской: у неё своё хранилище картинок. Такие помечены l: 'ru'
 async function files(names) {
-  const mem = store('files'), out = new Map();
-  const now = await info('en', names.map((n) => 'File:' + n));
+  const out = await filesOf('en', names);
+  for (const [f, p] of await filesOf('ru', names.filter((n) => !out.has(norm(n))))) out.set(f, { ...p, l: 'ru' });
+  return out;
+}
+async function filesOf(lang, names) {
+  const mem = store(lang === 'en' ? 'files' : 'files_' + lang), out = new Map();
+  if (!names.length) return out;
+  const now = await info(lang, names.map((n) => 'File:' + n));
   const fresh = [...now].filter(([, p]) => !mem.data[p.title] || mem.data[p.title].rev !== p.lastrevid).map(([t]) => t);
   stat.same += now.size - fresh.length; stat.downloaded += fresh.length;
-  const got = fresh.length ? await query('en', fresh, { prop: 'imageinfo|revisions', iiprop: 'url|user|size|timestamp|mime', rvprop: 'content|ids', rvslots: 'main' }) : new Map();
+  const got = fresh.length ? await query(lang, fresh, { prop: 'imageinfo|revisions', iiprop: 'url|user|size|timestamp|mime', rvprop: 'content|ids', rvslots: 'main' }) : new Map();
   for (const p of got.values()) {
     const i = p.imageinfo && p.imageinfo[0];
     if (!i || !/^image\/(png|jpeg|webp)$/.test(i.mime)) continue;
-    const m = /\/images\/([0-9a-f]\/[0-9a-f]{2}\/[^/]+)\/revision\/latest\?cb=(\d+)/.exec(i.url);
+    const m = /\/escapefromtarkov_(?:ru_)?gamepedia\/images\/([0-9a-f]\/[0-9a-f]{2}\/[^/]+)\/revision\/latest\?cb=(\d+)/.exec(i.url);
     if (!m) continue;
     const text = p.revisions ? p.revisions[0].slots.main.content : '';
     const lic = /\{\{\s*((?:cc|copyright|fair ?use|license|licen[cs]e|pd|self)[^}|]*)/i.exec(text);

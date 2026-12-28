@@ -44,11 +44,11 @@ function photos(text) {
 }
 // Первый абзац без галерей и таблиц
 function intro(text) {
-  const t = text.replace(/\{\|[\s\S]*?\n\|\}/g, '').replace(/<(li|div)[\s\S]*?<\/\1>/g, '').replace(GALLERY, '').replace(/^=+.*=+$/gm, '');
+  const t = text.replace(/\{\|[\s\S]*?\n\|\}/g, '').replace(/^\[\[(?:[a-z]{2}|Category|Категория):[^\]]*\]\]\s*$/gim, '').replace(/<(li|div)[\s\S]*?<\/\1>/g, '').replace(GALLERY, '').replace(/^=+.*=+$/gm, '');
   return t.split('\n').map((l) => plain(l.replace(/^[*:#]+/, ''))).filter((l) => l.length > 3);
 }
 const field = (text, names) => { const m = new RegExp(`\\n\\|\\s*(?:${names.map(esc).join('|')})\\s*=[^\\S\\n]*(.+)`).exec(text || ''); return m ? plain(m[1]).replace(/^[*•]\s*/, '') : ''; };
 // Схемы с чужой карты («… marked on map»): у карт на вики нет открытой лицензии, а своя карта в приложении есть
-const isMap = (p) => /marked on (?:the |building |mall |a )*map|on map$|отмечен[а-яё]* на (?:\S+ )?карте/i.test(p.c) || /\bmap\b|onmap|map\.(png|jpg)|Map\d*\.(png|jpg)/i.test(p.f.replace(/_/g, ' ')) || /[a-z]Map[A-Z.\d]/.test(p.f);
+const isMap = (p) => /marked on (?:the |building |mall |a )*map|on map$|отмечен[а-яё]* на (?:\S+ )?карте|(?:^|\s)на карте(?:$|[\s.])/i.test(p.c) || /^Место закладки на локации|(?:^|[\s(])карт[аеы](?![а-яё])/i.test(p.f.replace(/_/g, ' ')) || /\bmap\b|onmap|map\.(png|jpg)|Map\d*\.(png|jpg)/i.test(p.f.replace(/_/g, ' ')) || /[a-z]Map[A-Z.\d]/.test(p.f);
 
 module.exports = { plain, section, byHeading, photos, intro, field, isMap };

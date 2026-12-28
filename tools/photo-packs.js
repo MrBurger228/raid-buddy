@@ -1,4 +1,5 @@
 // Собирает архивы фото по картам для релиза «photos-N»: node tools/photo-packs.js <папка с фото> <папка для архивов> [номер]
+// Номер 1 собирает всё заново. Номер больше — только фото, которых нет в архивах с меньшими номерами: старые архивы остаются в деле.
 // Источник фото — Escape from Tarkov Wiki, она обязательно указана в архиве и в программе. Качаются только недостающие и без спешки.
 // Первый же отказ сервера останавливает скачивание. Список архивов пишется в src/data/photo-packs.json.
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), zlib = require('zlib');
@@ -7,7 +8,7 @@ const { all, fileOf, imageType, photoUrl } = require('../src/places');
 const [dir, out, num = '1'] = process.argv.slice(2);
 if (!dir || !out) { console.error('Нужны две папки: для фото и для архивов'); process.exit(1); }
 const LIST = path.join(__dirname, '..', 'src', 'data', 'photo-packs.json');
-const WIKI = 'https://escapefromtarkov.fandom.com/wiki/';
+const wikiOf = (p) => `https://escapefromtarkov.fandom.com/${p.l === 'ru' ? 'ru/' : ''}wiki/`;
 
 async function download(maps) {
   const need = new Map(Object.values(maps).flatMap((m) => Object.values(m.photos)).map((p) => [fileOf(p), p]));
@@ -43,21 +44,27 @@ function zip(files) {
   return Buffer.concat([...body, cd, e]);
 }
 
+// По строке на архив: так видно, что изменилось
+const packText = (l) => `{\n"url":${JSON.stringify(l.url)},\n"maps":{\n${Object.entries(l.maps).map(([k, v]) => `${JSON.stringify(k)}:[\n${v.map((p) => JSON.stringify(p)).join(',\n')}\n]`).join(',\n')}\n}\n}\n`;
+
 (async () => {
-  const maps = all(), list = { url: 'https://github.com/MrBurger228/raid-buddy/releases/download', tag: `photos-${num}`, maps: {} };
+  const maps = all(), tag = `photos-${num}`, was = Number(num) > 1 ? JSON.parse(fs.readFileSync(LIST, 'utf8')).maps : {};
+  const list = { url: 'https://github.com/MrBurger228/raid-buddy/releases/download', maps: {} };
   fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(out, { recursive: true });
   await download(maps);
   for (const [nn, db] of Object.entries(maps)) {
-    const photos = Object.entries(db.photos).filter(([, p]) => fs.existsSync(path.join(dir, fileOf(p)))).sort(([a], [b]) => (a < b ? -1 : 1));
+    const old = (was[nn] || []).filter((p) => Number(p.tag.slice(7)) < Number(num)), packed = new Set(old.flatMap((p) => p.files));
+    if (old.length) list.maps[nn] = old;
+    const photos = Object.entries(db.photos).filter(([, p]) => !packed.has(fileOf(p)) && fs.existsSync(path.join(dir, fileOf(p)))).sort(([a], [b]) => (a < b ? -1 : 1));
     if (!photos.length) continue;
-    const about = ['Фото: Escape from Tarkov Wiki, https://escapefromtarkov.fandom.com', 'Снимки игры Escape from Tarkov, © Battlestate Games. Загрузили участники вики:', '',
-      ...photos.map(([f, p]) => `${fileOf(p)}\t${p.by}\t${WIKI}File:${encodeURIComponent(f.replace(/ /g, '_'))}`)].join('\r\n');
+    const about = ['Фото: Escape from Tarkov Wiki, https://escapefromtarkov.fandom.com, и русская вики, https://escapefromtarkov.fandom.com/ru', 'Снимки игры Escape from Tarkov, © Battlestate Games. Загрузили участники вики:', '',
+      ...photos.map(([f, p]) => `${fileOf(p)}\t${p.by}\t${wikiOf(p)}File:${encodeURIComponent(f.replace(/ /g, '_'))}`)].join('\r\n');
     const seen = new Set(), files = [['ИСТОЧНИКИ.txt', Buffer.from('\ufeff' + about)]];
     for (const [, p] of photos) { const f = fileOf(p); if (!seen.has(f)) { seen.add(f); files.push([f, fs.readFileSync(path.join(dir, f))]); } }
-    const buf = zip(files), f = `photos-${nn}.zip`;
+    const buf = zip(files), f = num === '1' ? `photos-${nn}.zip` : `photos-${num}-${nn}.zip`;
     fs.writeFileSync(path.join(out, f), buf);
-    list.maps[nn] = { f, size: buf.length, sha256: crypto.createHash('sha256').update(buf).digest('hex'), n: seen.size };
+    list.maps[nn] = [...old, { tag, f, size: buf.length, sha256: crypto.createHash('sha256').update(buf).digest('hex'), files: [...seen] }];
     console.log(`${f}: ${seen.size} фото, ${(buf.length / 1e6).toFixed(1)} МБ`);
   }
-  fs.writeFileSync(LIST, JSON.stringify(list, null, 1) + '\n');
+  fs.writeFileSync(LIST, packText(list));
 })().catch((e) => { console.error(e.message); process.exit(1); });

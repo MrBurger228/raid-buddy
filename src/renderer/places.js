@@ -8,6 +8,9 @@ const Places = (() => {
   const st = { q: '', kinds: Object.fromEntries(KINDS.map((k) => [k[0], k[3]])), group: null, entry: null, view: '', i: 0, first: null, near: false }; // first — место, с которого открыли карточку; near — открыта из «Рядом»
   const ALSO = { '6582dbf0b8d7830efc45016f': 'ключ от комнаты отдыха' }; // как ключ называют игроки — для поиска
   const WIKI = { en: 'https://escapefromtarkov.fandom.com/wiki/', ru: 'https://escapefromtarkov.fandom.com/ru/wiki/' };
+  // Страница фото. l: 'ru' — оно лежит в русской вики, остальные в английской
+  const fileUrl = (f, p) => WIKI[(p && p.l) || 'en'] + 'File:' + encodeURIComponent(f.replace(/ /g, '_'));
+  const WIKI_NAME = 'Escape from Tarkov Wiki', wikiName = (p) => WIKI_NAME + (p && p.l === 'ru' ? ' (русская)' : '');
   const wikiUrl = (lang, title) => WIKI[lang] + encodeURIComponent(title.replace(/ /g, '_'));
   const baseName = (nn) => nn.replace(/^night-/, '').replace(/-21$/, '').replace(/-dark$/, '');
   const dbOf = (mapId) => (B.places && B.maps[mapId] && B.places[baseName(B.maps[mapId].nn)]) || null;
@@ -90,7 +93,7 @@ const Places = (() => {
   const ready = new Map(); // фото, прочитанные из памяти телефона: файл -> адрес blob
   const info = (f) => { for (const m of Object.values(B.places)) if (m.photos[f]) return m.photos[f]; return null; };
   const keyOf = (f) => 'photo:' + info(f).v + ':' + f;
-  const cdn = (p) => `https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/${p.u}/revision/latest/scale-to-width-down/1280?cb=${p.v}`;
+  const cdn = (p) => `https://static.wikia.nocookie.net/escapefromtarkov_${p.l === 'ru' ? 'ru_' : ''}gamepedia/images/${p.u}/revision/latest/scale-to-width-down/1280?cb=${p.v}`;
   const mapNow = () => (B.maps[ui.map.mapId] ? baseName(B.maps[ui.map.mapId].nn) : '');
   const apiPath = (f) => `/api/photo?m=${mapNow()}&f=${encodeURIComponent(f)}`;
   // Приложение на телефоне: фото берём с компьютера, а без него — прямо с вики, и храним у себя
@@ -147,7 +150,7 @@ const Places = (() => {
   const failHtml = (f, blocked) => (blocked
     ? `${ic('image')}<span>Вики не отдаёт фото программам. Его можно посмотреть на сайте</span>`
     : `${ic('wifi-off')}<span>Фото не загрузилось. Нажмите, чтобы попробовать ещё раз</span>`)
-    + `<button class="small" data-act="url" data-url="${esc(WIKI.en + 'File:' + encodeURIComponent(f.replace(/ /g, '_')))}">${ic('external-link', 'sm')} Открыть на вики</button>`;
+    + `<button class="small" data-act="url" data-url="${esc(fileUrl(f, info(f)))}">${ic('external-link', 'sm')} Открыть на вики</button>`;
   const photoImg = (f, alt) => `<img data-photo="${esc(f)}" alt="${esc(alt || '')}" draggable="false">`;
 
   // Все фото карты заранее. Телефон делает это сам, пока рядом компьютер; на компьютере — по кнопке.
@@ -307,7 +310,7 @@ const Places = (() => {
       ${where ? `<div class="pl-where">${ic('map-pin', 'sm')}<span>${esc(where)}</span></div>` : ''}
       <div class="row pl-chips">${x.place && places > 1 ? chip('', 'list-checks', `Место ${x.place} из ${places}`) : ''}${x.note ? chip('', 'image', x.note) : ''}${x.w ? chip('warn', 'circle-help', 'Примерная точка с карты вики', 'В данных tarkov.dev этой точки нет') : x.p ? chip(...STATUS[x.s]) : x.place || (view === 'door' && !e.rec.door.pts.length) ? chip('warn', 'circle-help', 'Точная точка не подтверждена', 'Известно только здание: координат в источниках нет') : ''}${x.cont ? chip('', 'box', 'Внутри: ' + (B.containerNames[x.cont] || 'контейнер')) : ''}${x.m ? chip('warn', 'info', { pvp: 'Только в PvP', pve: 'Только в PvE', 21: 'Только на Эпицентре 21+' }[x.m]) : ''}</div>
       ${x.p ? `<div class="row" style="margin-top:8px"><button class="small not-m" data-act="plShow">${ic('map-pin', 'sm')} На карте</button>${MapView.pinBtn(xyz(x.p), e.name, view === 'door' ? 'lock' : e.docs ? 'file-text' : 'key-round')}</div>` : ''}
-      ${ph ? `<div class="pl-by">Фото: ${link(WIKI.en + 'File:' + encodeURIComponent(x.f.replace(/ /g, '_')), esc(ph.by))}, ${date(ph.d)}, Escape from Tarkov Wiki. Снимок игры © Battlestate Games</div>` : ''}`;
+      ${ph ? `<div class="pl-by">Фото: ${link(fileUrl(x.f, ph), esc(ph.by))}, ${date(ph.d)}, ${wikiName(ph)}. Снимок игры © Battlestate Games</div>` : ''}`;
     bar(x);
     MapView.pins(pinsOf(), x.p || null, !fromMap);
   }
@@ -483,7 +486,7 @@ const Places = (() => {
       $('.pg-n', box).textContent = `${i + 1}/${t.children.length}`;
       for (const x of [s, s.nextElementSibling]) if (x) show($('img', x));
       const { c, note } = s.dataset;
-      $('.pg-cap', box).innerHTML = `${c ? `<b>${esc(c)}</b>` : ''}${note ? `<span class="muted">${esc(note)}</span>` : ''}<span class="muted">Фото: ${esc(info($('img', s).dataset.photo).by)}, Escape from Tarkov Wiki</span>`;
+      $('.pg-cap', box).innerHTML = `${c ? `<b>${esc(c)}</b>` : ''}${note ? `<span class="muted">${esc(note)}</span>` : ''}<span class="muted">Фото: ${esc(info($('img', s).dataset.photo).by)}, ${wikiName(info($('img', s).dataset.photo))}</span>`;
     };
     let timer = 0;
     t.addEventListener('scroll', () => { clearTimeout(timer); timer = setTimeout(turn, 90); }, { passive: true });
@@ -516,7 +519,7 @@ const Places = (() => {
       const x = list[i], ph = info(x.f);
       stage.classList.remove('ok'); delete img.dataset.on; img.dataset.photo = x.f; img.removeAttribute('src'); show(img);
       $('.pg-n', box).textContent = `${i + 1}/${list.length}`;
-      $('.pv-cap', box).innerHTML = `${x.c ? `<div>${esc(x.c)}</div>` : ''}<small>Фото: ${link(WIKI.en + 'File:' + encodeURIComponent(x.f.replace(/ /g, '_')), esc(ph.by))}, ${date(ph.d)}, Escape from Tarkov Wiki. Снимок игры © Battlestate Games</small>`;
+      $('.pv-cap', box).innerHTML = `${x.c ? `<div>${esc(x.c)}</div>` : ''}<small>Фото: ${link(fileUrl(x.f, ph), esc(ph.by))}, ${date(ph.d)}, ${wikiName(ph)}. Снимок игры © Battlestate Games</small>`;
     };
     box.at = () => list[i];
     const ptr = new Map(); let start = null, moved = 0, lastTap = 0;
@@ -570,7 +573,7 @@ const Places = (() => {
       ...Object.entries(db.exits).filter(([, e]) => e.x).map(([id, e]) => [nameOfMiss(db, ['exit', id]), e.x]),
       ...Object.entries(db.quests).filter(([id, q]) => q.x && B.tasks[id]).map(([id, q]) => [B.tasks[id].name, q.x])];
     const authors = {}, openMap = B.maps[ui.map.mapId] && baseName(B.maps[ui.map.mapId].nn);
-    for (const [, db] of maps) for (const p of Object.values(db.photos)) authors[p.by] = (authors[p.by] || 0) + 1;
+    for (const [, db] of maps) for (const p of Object.values(db.photos)) { const a = authors[p.by] = authors[p.by] || { n: 0, l: p.l || 'en' }; a.n++; if (!p.l) a.l = 'en'; }
     return `<div class="grid cols2"><div class="grid" style="align-content:start">
       <div class="card"><h3>Что собрано по картам</h3>
         <table class="src-t src-all"><tr><th></th>${REPORT.map(([, a]) => `<th>${SHORT[a]}</th>`).join('')}</tr>${maps.map(([nn, db]) => `<tr><td>${esc(nameOf(nn))}</td>${REPORT.map(([, a, b]) => { const r = db.report; return `<td class="${r[a] && r[a] === r[b] ? 'good' : r[a] ? '' : 'muted'}">${r[a] ? `${r[b]} из ${r[a]}` : 'нет'}</td>`; }).join('')}</tr>`).join('')}</table>
@@ -585,7 +588,8 @@ const Places = (() => {
     </div><div class="grid" style="align-content:start">
       <div class="card"><h3>Откуда данные</h3><div class="list">
         ${src('tarkov.dev', 'https://tarkov.dev', 'Координаты дверей, предметов, выходов, контейнеров и целей квестов, цены.', 'Открытые данные сообщества, взяты из файлов игры. Часть описаний они сами берут с вики, поэтому совпадение текста вторым источником не считаем, только совпадение координат.')}
-        ${src('Escape from Tarkov Wiki', 'https://escapefromtarkov.fandom.com', 'Фото, описания мест, что открывает ключ, отметки на интерактивной карте.', 'Источник всех фото — Escape from Tarkov Wiki и её участники. Тексты: CC BY-NC-SA 3.0. Снимки сделаны в игре, права на неё у Battlestate Games.')}
+        ${src('Escape from Tarkov Wiki', 'https://escapefromtarkov.fandom.com', 'Фото, описания мест, что открывает ключ, отметки на интерактивной карте.', 'Источник фото — Escape from Tarkov Wiki и её участники. Тексты: CC BY-NC-SA 3.0. Снимки сделаны в игре, права на неё у Battlestate Games.')}
+        ${src('Escape from Tarkov Wiki, русская', 'https://escapefromtarkov.fandom.com/ru', 'Русские описания мест и фото, которых нет в английской вики: двери, комнаты и лут за ними.', 'Источник этих фото — русская Escape from Tarkov Wiki и её участники. Тексты: CC BY-NC-SA 3.0. Снимки сделаны в игре, права на неё у Battlestate Games.')}
         ${src('tarkov-dev-svg-maps', 'https://github.com/the-hideout/tarkov-dev-svg-maps', 'Нарисованные схемы карт и точные контуры опасных зон. Авторы: Shebuka и участники.', 'CC BY-NC-SA 4.0.')}
         ${src('Single Player Tarkov', 'https://github.com/sp-tarkov/server-csharp', 'Как часто контейнеры стоят на своих местах.', 'CC BY-NC-SA 4.0.')}
       </div></div>
@@ -596,7 +600,7 @@ const Places = (() => {
         <div>${chip('warn', 'circle-help', 'Точная точка не подтверждена')} Есть фото или описание, но координат нет: показываем только здание.</div>
         <div>${chip('warn', 'triangle-alert', 'Источники расходятся')} Показываем оба варианта, а не выбираем за вас.</div></div></div>
       <div class="card"><h3>Авторы фото</h3><div class="small">Снимки загрузили участники вики:</div>
-        <div class="row" style="margin-top:8px">${Object.entries(authors).sort((a, b) => b[1] - a[1]).map(([n, c]) => `<span class="pill">${link(WIKI.en + 'User:' + encodeURIComponent(n.replace(/ /g, '_')), esc(n))} <span class="muted">${c}</span></span>`).join('')}</div>
+        <div class="row" style="margin-top:8px">${Object.entries(authors).sort((a, b) => b[1].n - a[1].n).map(([n, a]) => `<span class="pill">${link(WIKI[a.l] + 'User:' + encodeURIComponent(n.replace(/ /g, '_')), esc(n))} <span class="muted">${a.n}</span></span>`).join('')}</div>
         <div class="muted small" style="margin-top:10px">Фото не входят в программу. Когда вы открываете первое фото карты, она скачивает архив этой карты со страницы проекта на GitHub и хранит его у вас.</div></div>
     </div></div>`;
   }
@@ -604,7 +608,7 @@ const Places = (() => {
   document.addEventListener('toggle', (e) => {
     const nn = e.target.dataset && e.target.dataset.photos, out = nn && $('.src-ph', e.target);
     if (!out || !e.target.open || out.childElementCount) return;
-    out.innerHTML = Object.entries(B.places[nn].photos).map(([f, p]) => `<div class="small">${link(WIKI.en + 'File:' + encodeURIComponent(f.replace(/ /g, '_')), esc(f))} <span class="muted">${esc(p.by)}, ${date(p.d)}. ${p.lic ? 'На вики помечено как материал игры © Battlestate Games' : 'Лицензия на вики не указана, снимок игры © Battlestate Games'}</span></div>`).join('');
+    out.innerHTML = Object.entries(B.places[nn].photos).map(([f, p]) => `<div class="small">${link(fileUrl(f, p), esc(f))} <span class="muted">${esc(p.by)}, ${date(p.d)}. ${p.lic ? 'На вики помечено как материал игры © Battlestate Games' : 'Лицензия на вики не указана, снимок игры © Battlestate Games'}</span></div>`).join('');
   }, true);
 
   const acts = {
