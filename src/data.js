@@ -343,6 +343,26 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
     for (const x of out) if (x.sure.length && out.some((y) => y !== x && y.key === x.key)) Object.assign(x, { may: [...x.sure, ...x.may], sure: [], split: true });
     return out;
   };
+  // Места ключей, которые знает только вики (отметка на её карте или ящик, где лежит ключ): в данных игры их нет,
+  // а в «Местах с фото» они есть — без них слой ключей и поиск лута показывали бы не все места.
+  const wikiKeys = (m, loose) => {
+    const db = PLACES[baseName(m.normalizedName)], out = new Map();
+    const at = (l, p, far) => Math.hypot(l.x - p[0], l.z - p[2]) < far && (p[1] === null || Math.abs(l.y - p[1]) < 3);
+    for (const k of (db && db.keys) || []) {
+      const n = k.spawn ? indexOf(k.k) : -1;
+      if (n < 0) continue;
+      const exact = k.spawn.pts.filter((x) => x.p && !x.w);
+      for (const { p, w, c } of k.spawn.pts) {
+        if (!p || !(w || c)) continue;
+        // отметка вики неточная: если рядом есть точка игры с этим ключом и её не описывает другое место — это она и есть
+        if (loose.some((l) => l.all.includes(n) && at(l.position, p, 1.5) && !exact.some((x) => at(l.position, x.p, 0.1)))) continue;
+        const id = p.join(), l = out.get(id) || { position: { x: p[0], ...(p[1] === null ? {} : { y: p[1] }), z: p[2] }, items: [], all: [], gs: ['keys'], ...(w ? { wiki: 1 } : {}) };
+        l.items.push(k.k); l.all.push(n);
+        out.set(id, l);
+      }
+    }
+    return [...out.values()];
+  };
   const outMaps = {};
   for (const m of Object.values(maps.maps)) {
     const cfg = cfgByKey[m.normalizedName] || cfgByKey[m.normalizedName.replace(/^night-/, '').replace(/-21$/, '').replace(/-dark$/, '')] || null;
@@ -375,6 +395,7 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
         return { position: l.position, items: ids.slice(0, 8), all: ids.map(indexOf), gs: [...new Set(ids.map((id) => outItems[id].g).filter(Boolean))] };
       }).filter((l) => l.items.length),
     };
+    outMaps[m.id].loose.push(...wikiKeys(m, outMaps[m.id].loose));
   }
   const containerNames = {};
   const containerKinds = {};

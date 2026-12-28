@@ -31,6 +31,19 @@ const two = L.points(B, fx.CUSTOMS, [GPU, CHAIN], { containers: false })[0].chan
 assert(two > one);
 assert(L.known(B, KEY) && !L.known(B, 'нет такого'));
 
+// всё, что показано в «Местах с фото», есть и в слое ключей, и в поиске — даже если место знает только вики
+for (const [nn, db] of Object.entries(require('../src/places').all())) {
+  const rk = fx.raw();
+  rk.maps.maps[fx.CUSTOMS].normalizedName = nn;
+  for (const k of db.keys) rk.items.items[k.k] = { ...rk.items.items[KEY], id: k.k };
+  const bk = JSON.parse(JSON.stringify(buildBundle(rk)));
+  for (const k of db.keys) for (const x of (k.spawn && k.spawn.pts) || []) {
+    if (!x.p || !(x.w || x.c)) continue;
+    const hit = L.points(bk, fx.CUSTOMS, [k.k], { containers: false }).find((y) => y.p.x === x.p[0] && y.p.z === x.p[2] && (y.p.y ?? null) === x.p[1]);
+    assert(hit && hit.src.gs.includes('keys') && !!hit.src.wiki === !!x.w, `${nn}: места ключа ${k.w} нет в слое ключей`);
+  }
+}
+
 // цвет: хуже — краснее, лучше — зеленее
 const t = L.scale([{ chance: 0.4 }, { chance: 0.01 }]);
 assert.strictEqual(t(0.4), 1); assert.strictEqual(t(0.01), 0); assert(t(0.05) > 0 && t(0.05) < 1);
