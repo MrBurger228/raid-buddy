@@ -1,6 +1,13 @@
-**What's new in 1.8.4**
+**What's new in 1.8.5**
 
-The map no longer stutters when you zoom in close, and every building on Streets of Tarkov now sits where its loot, doors and your position are.
+The Android app can now update itself: tap Update, it downloads the new version and you confirm the installation. Install this APK by hand one last time.
+
+**Что нового в 1.8.5**
+
+- **Приложение на телефоне обновляется кнопкой.** Когда выходит новая версия самого приложения, вверху появляется «Обновить». Приложение скачает её само, вам останется подтвердить установку. Искать APK на GitHub больше не нужно. В рейде кнопка не показывается, чтобы не занимать место у карты.
+- **Лишних обновлений не будет.** Карта, квесты и вид программы по-прежнему приходят с компьютера сами. Кнопка появляется, только если изменилось само приложение.
+- Версию и проверку обновлений на телефоне найдёте в «Настройках».
+- **Эту версию нужно поставить вручную в последний раз**: старое приложение обновлять себя не умеет.
 
 **Что нового в 1.8.4**
 

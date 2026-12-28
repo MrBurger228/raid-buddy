@@ -3,6 +3,7 @@
 
 const QUICK = location.hash === '#quick';
 const NET = window.RB_NET || null; // приложение для Android: данные хранятся и на телефоне, см. mobile/www/net.js
+const APP = window.RB_UPDATE || null; // обновление самого приложения для Android, см. mobile/www/update.js
 const request = NET ? NET.fetch : (path, opt) => fetch(path, opt);
 const IN_APP = /RaidBuddyApp/.test(navigator.userAgent); // открыто в приложении для Android
 let B = null;          // игровые данные (бандл)
@@ -1505,12 +1506,36 @@ function raidTimer() {
   return `<span class="pill ${left < 300 ? 'warn' : ''}" title="${T('Сколько осталось до конца рейда')}">${ic('timer', 'sm')} <span class="timer" id="raidTimer">${mm}:${ss}</span></span>`;
 }
 function updateBanner() {
+  if (S.remote) return S.raid.phase === 'raid' ? '' : appUpdateButton(); // в рейде место нужно карте, кнопка остаётся в «Настройках»
   const u = S.update;
-  if (!u || S.remote) return '';
+  if (!u) return '';
   if (u.state === 'downloading') return `<span class="pill accent">${ic('download', 'sm')} ${T('Обновление {0}: {1}%', esc(u.version || ''), u.percent || 0)}</span>`;
   if (u.state === 'ready') return `<button class="small primary" data-act="installUpdate">${ic('refresh-cw', 'sm')} ${T('Обновить до {0}', esc(u.version))}</button>`;
   if (u.state === 'manual') return `<button class="small primary" data-act="url" data-url="${esc(u.url)}">${ic('download', 'sm')} ${T('Новая версия {0}', esc(u.version))}</button>`;
   return '';
+}
+// Телефон: новая версия самого приложения. Скачивает и ставит его APK, здесь только кнопка и состояние.
+function appUpdateButton() {
+  if (!APP || !APP.version) return '';
+  if (APP.state === 'downloading') return `<span class="pill accent">${ic('download', 'sm')} ${T('Обновление {0}: {1}%', esc(APP.version), APP.percent)}</span>`;
+  return `<button class="small primary" data-act="appUpdate">${ic('download', 'sm')} ${APP.state === 'ready' ? T('Установить {0}', esc(APP.version)) : T('Обновить до {0}', esc(APP.version))}</button>`;
+}
+function appUpdateText() {
+  return { check: T('Не удалось проверить: {0}', T('нет связи с GitHub')), net: T('Не удалось скачать. Проверьте интернет и попробуйте ещё раз.'),
+    install: T('Android не открыл установку. Попробуйте ещё раз или скачайте APK со страницы Raid Buddy на GitHub.') }[APP.error]
+    || { checking: T('Проверяю…'), latest: T('Приложение обновлять не нужно.'), available: T('Приложение скачает новую версию само, останется подтвердить установку. В первый раз Android попросит разрешить установку из Raid Buddy.'),
+      ready: T('Новая версия скачана. Подтвердите установку в окне Android.') }[APP.state] || '';
+}
+function appUpdateCard() {
+  if (!NET) return '';
+  const old = !APP; // APK до 1.8.5 обновлять себя не умеет
+  return `<div class="card" id="appUpd"><h3>${T('Приложение на телефоне')}</h3>
+    ${old ? '' : `<div class="small">${T('Версия: <b>{0}</b>', esc(APP.current))}</div>`}
+    <div class="small muted" style="margin-top:6px">${old ? T('Эта версия приложения не умеет обновляться сама. Поставьте новый APK один раз, дальше здесь будет кнопка «Обновить».') : appUpdateText()}</div>
+    <div class="row" style="margin-top:10px">${old ? `<button class="small primary" data-act="url" data-url="https://github.com/MrBurger228/raid-buddy/releases/latest">${ic('download', 'sm')} ${T('Скачать APK')}</button>`
+    : appUpdateButton() || `<button class="small" data-act="appCheck" ${APP.state === 'checking' ? 'disabled' : ''}>${T('Проверить сейчас')}</button>`}</div>
+    <div class="small muted" style="margin-top:10px">${T('Карта, квесты и вид программы обновляются с компьютера сами, без установки.')}</div>
+  </div>`;
 }
 function updateText() {
   const u = S.update || {};
@@ -2508,7 +2533,7 @@ let phoneCache = null;
 function viewSettings() {
   const s = S.settings;
   const st = S.status || {};
-  if (S.remote) return `<div class="card">${T('Настройки меняются в приложении на компьютере.')}</div>`;
+  if (S.remote) return `<div class="grid"><div class="card">${T('Настройки меняются в приложении на компьютере.')}</div>${appUpdateCard()}</div>`;
   return `<div class="grid cols2">
   <div class="card"><h3>${T('Игра')}</h3>
     <div class="list">
@@ -2905,6 +2930,8 @@ document.addEventListener('click', (e) => {
     wizOpen: () => { wiz.open = true; wiz.step = 0; renderWizard(); },
     appFindPc: () => { keepNow(); location.href = 'http://localhost/?wait=1'; },
     linkHide: () => Link.hide(),
+    appUpdate: () => APP.install(),
+    appCheck: () => APP.check(true),
     appChangePc: () => { location.href = 'http://localhost/?change=1'; },
     toggleSide: () => setSide(!ui.map.side),
     nearExit: () => { if (SMALL()) setSide(false); MapView.nearExit(); },
@@ -3154,6 +3181,12 @@ const EVENTS = {
     S.logs = [...(S.logs || []), line].slice(-60);
     const box = $('#logbox'); if (box) { box.textContent = S.logs.join('\n'); box.scrollTop = box.scrollHeight; }
   },
+};
+
+if (APP) APP.onchange = () => {
+  if (!S || !B || QUICK) return;
+  renderTop();
+  const card = $('#appUpd'); if (card) card.outerHTML = appUpdateCard();
 };
 
 (async function init() {

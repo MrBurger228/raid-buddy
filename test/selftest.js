@@ -125,6 +125,7 @@ console.log('Все проверки пройдены');
 
 require('./lang.test');
 require('./phone.test');
+require('./update.test');
 require('./builder.test');
 require('./squad.test');
 require('./loot.test');
