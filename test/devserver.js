@@ -2,6 +2,8 @@
 // С настоящими данными tarkov.dev (нужен интернет): node test/devserver.js [порт] --real
 const path = require('path');
 const { createHandler, listen } = require('../src/server');
+const { DataManager } = require('../src/data');
+const { useLang } = require('../src/lang');
 const { DEFAULT_SETTINGS, emptyProgress, applyOps } = require('../src/store');
 const { createTiles } = require('../src/tiles');
 const { createPhotos } = require('../src/places');
@@ -9,12 +11,16 @@ const fx = require('./fixture');
 
 let bundle = fx.bundle();
 let builderJson = JSON.stringify(require('../src/data').buildBuilder(fx.raw().items));
-if (process.argv.includes('--real')) {
-  const { DataManager } = require('../src/data');
-  const dm = new DataManager(require('path').join(require('os').tmpdir(), 'rb-devcache'), console.log);
-  dm.build('regular', {}).then((r) => { bundle = JSON.parse(r.json); bundle.mode = 'regular'; builderJson = r.builderJson; console.log('настоящие данные загружены'); });
+// RBLANG=en|ru|de|fr|kk — язык при запуске, дальше он меняется в «Настройках»
+const settings = { ...DEFAULT_SETTINGS, lang: process.env.RBLANG || 'ru', playerLevel: 10, phoneToken: 'test' };
+useLang(settings.lang);
+const real = process.argv.includes('--real') && new DataManager(path.join(require('os').tmpdir(), 'rb-devcache'), console.log);
+let loading = null;
+function loadReal() {
+  if (!real) return;
+  loading = real.build('regular', {}).then((r) => { bundle = JSON.parse(r.json); bundle.mode = 'regular'; builderJson = r.builderJson; console.log('настоящие данные загружены'); });
 }
-const settings = { ...DEFAULT_SETTINGS, playerLevel: 10, phoneToken: 'test' };
+loadReal();
 const progress = emptyProgress();
 progress.tasks['597a0f5686f774273b74f676'] = 'active';
 progress.tasks['5b4795fb86f7745876267770'] = 'active';
@@ -42,7 +48,7 @@ const ctx = {
   log: console.log,
   onBroadcast: (f) => listeners.push(f),
   settings: () => settings,
-  bundleJson: async () => JSON.stringify(bundle),
+  bundleJson: async () => { await loading; return JSON.stringify(bundle); },
   builder: async () => ({ json: builderJson }),
   squad: async (b) => {
     if (b.type === 'create' || b.type === 'join') { squad.active = true; squad.code = 'K7QX-M2PA-9TRD'; }
@@ -57,7 +63,13 @@ const ctx = {
   // PHOTOS=папка — архивы фото с диска вместо GitHub (см. tools/photo-packs.js)
   photo: createPhotos(process.env.PHOTOS_DIR || path.join(require('os').tmpdir(), 'rb-devcache', 'photos'), process.env.PHOTOS ? { get: async (u) => new Response((async function* () { for await (const x of require('fs').createReadStream(path.join(process.env.PHOTOS, path.basename(u)))) { yield x; await new Promise((r) => setTimeout(r, 8)); } })()) } : {}),
   tile: createTiles(path.join(require('os').tmpdir(), 'rb-devcache', 'tiles')),
-  patchSettings: async (b) => { Object.assign(settings, b); return { ok: true, settings }; },
+  patchSettings: async (b) => {
+    const was = settings.lang;
+    Object.assign(settings, b);
+    if (settings.lang !== was) { useLang(settings.lang); loadReal(); }
+    broadcast('settings', { settings });
+    return { ok: true, settings };
+  },
   refresh: async () => {},
   priceHistory: async () => Array.from({ length: 40 }, (_, i) => ({ timestamp: Date.now() - (40 - i) * 8 * 3600e3, price: 200000 + Math.sin(i / 3) * 15000, priceMin: 180000 })),
   svg: async (url) => {

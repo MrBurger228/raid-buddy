@@ -1050,3 +1050,7 @@ button.on[data-act=poolDel] { background: var(--accent-soft); border-color: colo
 /* «Слои»: выключатель значков фото отдельно от остальных слоёв */
 .layer-photo { margin-bottom: 10px; padding: 11px 12px; border: 1px solid var(--line2); border-radius: 12px; background: rgba(255, 255, 255, .03); } .layer-photo b, .layer-photo small { display: block; } .layer-photo small { margin-top: 2px; color: var(--muted); font-size: 12px; }
 .layer-photo input { order: 3; width: 22px; height: 22px; }
+
+/* Длинные слова в заголовках (немецкий, казахский) переносятся, а не вылезают из карточки */
+h1, h2, h3 { overflow-wrap: anywhere; hyphens: auto; }
+label.row:has(> input[type="checkbox"]) { flex-wrap: nowrap; } label.row > input[type="checkbox"] { flex: none; }
