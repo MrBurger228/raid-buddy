@@ -52,9 +52,12 @@ near(A.fieldShift(grid, 5, 5), [0.5, 1]);
 near(A.fieldShift(grid, -50, 5), [0, 1]);
 near(A.fieldShift(grid, 99, 99), [1, 2]);
 near(A.mover({ field: grid }, { x: 0, y: 0, sx: 2, sy: 2 }, [0, 0, 5, 5], 'любой этаж')(2.5, 2.5), [2.75, 3]); // сдвиг в метрах, рисунок в своих единицах
+const tower = { field: { ...grid, floors: { Second_Floor: { ...grid, v: grid.v.map((d) => -d) } } } }; // у этажа своя сетка, у остальных общая
+near(A.mover(tower, { x: 0, y: 0, sx: 1, sy: 1 }, [0, 0, 10, 10], 'Second_Floor')(5, 5), [4.5, 4]);
+near(A.mover(tower, { x: 0, y: 0, sx: 1, sy: 1 }, [0, 0, 10, 10], 'First_Floor')(5, 5), [5.5, 6]);
 assert.strictEqual(A.mover({ x: [], y: [] }, {}, [], 'Ground_Level'), null);
-for (const [nn, k] of Object.entries(require('../src/renderer/align-fields'))) {
-  const v = new Int8Array(Buffer.from(k.data, 'base64')), d = (i, j, o) => v[(j * k.w + i) * 2 + o] / 10;
+for (const [nn, k] of Object.entries(require('../src/renderer/align-fields'))) for (const data of [k.data, ...Object.values(k.floors || {})]) {
+  const v = new Int8Array(Buffer.from(data, 'base64')), d = (i, j, o) => v[(j * k.w + i) * 2 + o] / 10;
   assert.strictEqual(v.length, k.w * k.h * 2, nn);
   assert(/^[0-9a-f]{8}$/.test(k.geo), nn);
   for (let j = 0; j < k.h; j++) for (let i = 0; i < k.w; i++) for (const o of [0, 1]) {
