@@ -1,6 +1,12 @@
-**What's new in 1.8.3**
+**What's new in 1.8.4**
 
-Raid Buddy now speaks English, German, French, Kazakh and Russian. New installs start in English. Pick your language on the first screen or in Settings, and the phone app switches with the computer.
+The map no longer stutters when you zoom in close, and every building on Streets of Tarkov now sits where its loot, doors and your position are.
+
+**Что нового в 1.8.4**
+
+- **Карта не тормозит при сильном приближении.** Раньше программа рисовала всю карту целиком в увеличенном размере, теперь только то, что видно на экране. Сильнее всего это заметно на телефоне.
+- **Улицы Таркова подогнаны по домам.** Там каждый дом был нарисован со своей ошибкой, обычно 1–2 м, местами до 3 м, и точки попадали в стены. Теперь дома, стены и двери стоят ближе к своим местам в игре. Отдельные стены всё ещё могут быть неточными.
+- Контуры опасных зон на Улицах сдвинуты вместе с домами.
 
 **Что нового в 1.8.3**
 
