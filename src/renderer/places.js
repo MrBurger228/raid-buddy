@@ -431,7 +431,9 @@ const Places = (() => {
 
   // ---------- фото прямо в окошке точки ----------
   // Координаты из одних и тех же данных игры, поэтому совпадают почти точно. Метка с карты вики без высоты сюда не годится: этаж неизвестен
-  const samePlace = (a, p) => a[1] !== null && Math.hypot(a[0] - p.x, a[2] - p.z) < 1 && (p.y === undefined || Math.abs(a[1] - p.y) < 2);
+  // у отметки вики без высоты совпадает только она сама
+  const samePlace = (a, p) => (a[1] === null ? p.y === undefined && a[0] === p.x && a[2] === p.z
+    : Math.hypot(a[0] - p.x, a[2] - p.z) < 1 && (p.y === undefined || Math.abs(a[1] - p.y) < 2));
   const phs = (l, x) => (l || []).map(([f, c]) => ({ f, c, ...x }));
   function gallery(list, title) {
     const seen = new Set();

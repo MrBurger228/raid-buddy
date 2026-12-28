@@ -499,6 +499,7 @@
  "Включить поиск": "Turn search on",
  "Очистить": "Clear",
  "Вернуть облутанное": "Restore looted places",
+ "Скрыто мест, где вы отметили «Здесь уже был»: {0}. В новом рейде они вернутся сами.": "Hidden places you marked “Already been here”: {0}. They come back on their own in a new raid.",
  "Шанс — оценка: он выше там, где контейнер стоит чаще и список возможных предметов короче. Показаны все возможные места, в рейде занята только часть. Точных цифр разработчики игры не публикуют.": "The chance is an estimate: it is higher where the container appears more often and has a shorter list of items. All possible places are shown, only some are filled in a raid. The developers do not publish exact numbers.",
  "· ключ «{0}»": "· key “{0}”",
  "м ·": "m ·",
