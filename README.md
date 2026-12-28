@@ -21,7 +21,7 @@
 
 Данные и цены берутся из открытого бесплатного API [tarkov.dev](https://tarkov.dev/api) и кэшируются на диске.
 
-Схемы карт: [tarkov-dev-svg-maps](https://github.com/the-hideout/tarkov-dev-svg-maps) (Shebuka и участники), лицензия [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Снимки этажей для режима «Спутник» и комнат внутри зданий загружаются с tarkov.dev. В этом репозитории ни схем, ни снимков нет.
+Схемы карт: [tarkov-dev-svg-maps](https://github.com/the-hideout/tarkov-dev-svg-maps) (Shebuka и участники), лицензия [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Снимки этажей для режима «Спутник» и комнат внутри зданий загружаются с tarkov.dev. В этом репозитории ни схем, ни снимков нет. Схемы нарисованы от руки, поэтому программа при показе сдвигает их под координаты игры: поправки измерены нами и лежат в `src/renderer/align.js`.
 
 Содержимое контейнеров (`src/data/container-loot.json`), условия выходов (`src/extracts.js`) и лут за дверями под ключ (`src/data/locked-rooms.json`) — из [Escape from Tarkov Wiki](https://escapefromtarkov.fandom.com), лицензия данных [CC BY-NC-SA](https://creativecommons.org/licenses/by-nc-sa/3.0/). Обновить: `node tools/update-container-loot.js`, `node tools/update-locked-rooms.js`.
 

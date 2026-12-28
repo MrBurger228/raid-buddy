@@ -405,18 +405,25 @@ const MapView = (() => {
     return '#' + [r, g, b].map((v) => clampByte((l + (v - l) * s) * k).toString(16).padStart(2, '0')).join('');
   }
   class Schema {
-    constructor(text, keep, area) {
+    constructor(text, keep, nn, bounds) {
       this.doc = new DOMParser().parseFromString(text.replace(/(fill|stroke|stop-color|color)(\s*[:=]\s*["']?\s*)(#[0-9a-f]{6}|#[0-9a-f]{3})(?![0-9a-f])/gi, (m, p, eq, c) => p + eq + calm(c)), 'image/svg+xml').documentElement;
-      this.keep = keep; this.area = area; this.images = {}; this.over = [];
+      this.keep = keep; this.images = {}; this.over = [];
       const vb = (this.doc.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
       this.vb = vb.length === 4 && vb[2] > 0 ? vb : [0, 0, parseFloat(this.doc.getAttribute('width')) || 1000, parseFloat(this.doc.getAttribute('height')) || 1000];
+      // схема нарисована от руки: ставим её туда, где это место в игре (align.js)
+      const rot = cfg.coordinateRotation, fix = MapAlign.find(nn, text), f = MapAlign.frame(bounds, rot, this.vb, fix);
+      this.area = getBounds(MapAlign.area(f, rot));
+      for (const [id, knots] of Object.entries((fix && fix.floors) || {})) {
+        const [fx, fy] = MapAlign.warps(f, this.vb, knots);
+        for (const p of this.doc.querySelectorAll(`#${id} path`)) p.setAttribute('d', MapAlign.warpPath(p.getAttribute('d'), fx, fy));
+      }
     }
     // Адрес картинки для этажа (floor — id группы в SVG или null); faded — земля приглушена
     url(floor, faded) {
       const key = floor + '|' + faded;
       if (this.images[key]) return this.images[key];
       const root = this.doc.cloneNode(true);
-      root.setAttribute('viewBox', this.vb.join(' ')); root.setAttribute('width', this.vb[2]); root.setAttribute('height', this.vb[3]);
+      root.setAttribute('viewBox', this.vb.join(' ')); root.setAttribute('width', this.vb[2]); root.setAttribute('height', this.vb[3]); root.setAttribute('preserveAspectRatio', 'none');
       for (const g of [...root.children]) {
         if (g.nodeName !== 'g' || !g.id) continue;
         const base = g.id === this.keep || g.getAttribute('data-keep-with-group') === this.keep;
@@ -457,11 +464,10 @@ const MapView = (() => {
       };
       return { d, any };
     }
-    // Прямоугольник, который схема занимает на экране при масштабе z (внутри area она вписана с сохранением пропорций)
+    // Прямоугольник, который схема занимает на экране при масштабе z, и сколько точек экрана в единице рисунка
     rect(z) {
       const a = map.project(this.area.getNorthWest(), z), b = map.project(this.area.getSouthEast(), z);
-      const w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y), s = Math.min(w / this.vb[2], h / this.vb[3]);
-      return { x: Math.min(a.x, b.x) + (w - this.vb[2] * s) / 2, y: Math.min(a.y, b.y) + (h - this.vb[3] * s) / 2, s };
+      return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), sx: Math.abs(b.x - a.x) / this.vb[2], sy: Math.abs(b.y - a.y) / this.vb[3] };
     }
     free() { Object.values(this.images).forEach((u) => URL.revokeObjectURL(u)); this.images = {}; }
   }
@@ -546,8 +552,8 @@ const MapView = (() => {
       const key = [src, !!mask, at.z, at.x, at.y].join('|'), old = roomDone.get(key);
       if (old && !old.isConnected) { old.className = ''; old.style.opacity = ''; setTimeout(() => done(null, old), 0); return old; }
       const tile = document.createElement('canvas');
-      if (mask && !mask.any((at.x * n - box.x) / box.s + schema.vb[0], (at.y * n - box.y) / box.s + schema.vb[1], n / box.s)) { tile.width = tile.height = 1; setTimeout(() => done(null, tile), 0); return tile; } // зданий здесь нет — снимок не качаем
-      const z = Math.min(native, at.z + q - 1), f = 2 ** (z - at.z), jobs = [], k = box ? box.s * q : 1;
+      if (mask && !mask.any((at.x * n - box.x) / box.sx + schema.vb[0], (at.y * n - box.y) / box.sy + schema.vb[1], n / Math.min(box.sx, box.sy))) { tile.width = tile.height = 1; setTimeout(() => done(null, tile), 0); return tile; } // зданий здесь нет — снимок не качаем
+      const z = Math.min(native, at.z + q - 1), f = 2 ** (z - at.z), jobs = [], kx = box ? box.sx * q : 1, ky = box ? box.sy * q : 1;
       for (let i = 0; i < Math.max(1, f); i++) for (let j = 0; j < Math.max(1, f); j++) jobs.push(loadTile(src, z, Math.floor(at.x * f) + i, Math.floor(at.y * f) + j).then((blob) => ({ blob, i, j })));
       Promise.all(jobs).then((parts) => {
         if (mask && !schema) return; // карту уже сменили
@@ -555,7 +561,7 @@ const MapView = (() => {
         if (!parts.length) { done(null, tile); return; }
         roomQueue.push({
           now: () => at.z === this._tileZoom, alive: () => !!tile.parentNode,
-          data: { parts, size, q, f, at: { x: at.x, y: at.y }, paths: mask && mask.d, m: mask && [k, 0, 0, k, (box.x - at.x * n) * q - schema.vb[0] * k, (box.y - at.y * n) * q - schema.vb[1] * k] },
+          data: { parts, size, q, f, at: { x: at.x, y: at.y }, paths: mask && mask.d, m: mask && [kx, 0, 0, ky, (box.x - at.x * n) * q - schema.vb[0] * kx, (box.y - at.y * n) * q - schema.vb[1] * ky] },
           done: (bmp) => {
             if (bmp) {
               tile.width = tile.height = bmp.width; tile.style.width = tile.style.height = n + 1 + 'px';
@@ -803,7 +809,7 @@ const MapView = (() => {
   function build(id) {
     mapId = id;
     const m = B.maps[id];
-    cfg = m && m.cfg;
+    cfg = m && MapAlign.config(m.nn, m.cfg);
     const host = $('#leaflet');
     if (schema) schema.free();
     roomDone.clear();
@@ -832,8 +838,7 @@ const MapView = (() => {
     } else {
       request('/api/svg?url=' + encodeURIComponent(cfg.svgPath)).then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); }).then((txt) => {
         if (mapId !== id || !map || map.getContainer() !== host) return;
-        const area = cfg.svgBounds ? getBounds(cfg.svgBounds) : bounds;
-        schema = new Schema(txt, cfg.svgLayer, area);
+        schema = new Schema(txt, cfg.svgLayer, m.nn, cfg.svgBounds || cfg.bounds);
         setFloor(ui.map.floor ?? null);
         roomsBuild(id);
       }).catch(() => toast('Не удалось загрузить схему карты'));

@@ -371,7 +371,7 @@ async function zonesOfAll() {
     if (m.projection !== 'interactive' || !m.svgPath) continue;
     const r = await fetch(SVG + path.basename(m.svgPath));
     if (!r.ok) { console.log(`Внимание: схема ${m.key} не скачалась (HTTP ${r.status}), контуры зон прежние`); if (was[m.key]) out[m.key] = was[m.key]; continue; }
-    const z = dangerZones(await r.text(), m.svgBounds || m.bounds, m.coordinateRotation);
+    const z = dangerZones(await r.text(), m.svgBounds || m.bounds, m.coordinateRotation, m.key);
     if (z === null) console.log(`Внимание: на схеме ${m.key} есть зоны, но карта повёрнута — контуры не перенесены`);
     else if (z.length) out[m.key] = z;
   }

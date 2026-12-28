@@ -586,7 +586,7 @@ const Places = (() => {
       <div class="card"><h3>Откуда данные</h3><div class="list">
         ${src('tarkov.dev', 'https://tarkov.dev', 'Координаты дверей, предметов, выходов, контейнеров и целей квестов, цены.', 'Открытые данные сообщества, взяты из файлов игры. Часть описаний они сами берут с вики, поэтому совпадение текста вторым источником не считаем, только совпадение координат.')}
         ${src('Escape from Tarkov Wiki', 'https://escapefromtarkov.fandom.com', 'Фото, описания мест, что открывает ключ, отметки на интерактивной карте.', 'Источник всех фото — Escape from Tarkov Wiki и её участники. Тексты: CC BY-NC-SA 3.0. Снимки сделаны в игре, права на неё у Battlestate Games.')}
-        ${src('tarkov-dev-svg-maps', 'https://github.com/the-hideout/tarkov-dev-svg-maps', 'Нарисованные схемы карт и точные контуры опасных зон. Авторы: Shebuka и участники.', 'CC BY-NC-SA 4.0.')}
+        ${src('tarkov-dev-svg-maps', 'https://github.com/the-hideout/tarkov-dev-svg-maps', 'Нарисованные схемы карт и точные контуры опасных зон. Авторы: Shebuka и участники. Программа сдвигает схемы под координаты игры.', 'CC BY-NC-SA 4.0.')}
         ${src('Single Player Tarkov', 'https://github.com/sp-tarkov/server-csharp', 'Как часто контейнеры стоят на своих местах.', 'CC BY-NC-SA 4.0.')}
       </div></div>
       <div class="card"><h3>Что значат отметки</h3><div class="list small">

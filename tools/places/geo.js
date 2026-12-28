@@ -1,4 +1,5 @@
 // Геометрия: перевод точек интерактивной карты вики в координаты игры и контуры опасных зон со схем SVG.
+const MapAlign = require('../../src/renderer/align');
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 function solve(A, b) {
@@ -235,17 +236,20 @@ function flatten(d) {
   return polys;
 }
 const r1 = (v) => Math.round(v * 10) / 10;
-// Опасные зоны схемы: группы с классом danger / danger_small. Границы схемы — bounds из maps.json.
-function dangerZones(svg, bounds, rotation) {
+// Опасные зоны схемы: группы с классом danger / danger_small. Границы схемы — bounds из maps.json,
+// место на карте — как в программе, с той же подгонкой схемы под игру (src/renderer/align.js).
+function dangerZones(svg, bounds, rotation, map) {
   if (rotation !== 180) return /class="danger(?:_small)?"/.test(svg) ? null : [];
-  const box = /viewBox="([^"]+)"/.exec(svg)[1].trim().split(/[\s,]+/).map(Number), [[x0, z0], [x1, z1]] = bounds, out = [];
+  const box = /viewBox="([^"]+)"/.exec(svg)[1].trim().split(/[\s,]+/).map(Number), out = [];
+  const fix = MapAlign.find(map, svg), f = MapAlign.frame(bounds, rotation, box, fix), ground = fix && fix.floors && fix.floors.Ground_Level;
+  const [fx, fy] = ground ? MapAlign.warps(f, box, ground) : [(v) => v, (v) => v];
   for (const m of svg.matchAll(/<g\b[^>]*class="danger(?:_small)?"[^>]*>([\s\S]*?)<\/g>/g)) {
     const id = (/id="([^"]+)"/.exec(m[0]) || [])[1] || '';
     if (/transform=/.test(m[0])) throw new Error(`зона ${id}: transform не поддержан`);
     const kind = /snip/i.test(id) ? 'sniper' : /mine/i.test(id) ? 'minefield' : 'danger';
     for (const p of m[1].matchAll(/<path\b[^>]*?\sd="([^"]+)"/g)) for (const poly of flatten(p[1])) {
       const o = [];
-      for (const [px, py] of poly) { const q = [r1(x0 + (px - box[0]) / box[2] * (x1 - x0)), r1(z0 + (py - box[1]) / box[3] * (z1 - z0))]; const l = o[o.length - 1]; if (!l || dist(l, q) > 0.4) o.push(q); }
+      for (const [px, py] of poly) { const q = MapAlign.toGame(f.x + (fx(px) - box[0]) * f.sx, f.y + (fy(py) - box[1]) * f.sy, rotation).map(r1); const l = o[o.length - 1]; if (!l || dist(l, q) > 0.4) o.push(q); }
       if (o.length > 2) out.push({ t: kind, o });
     }
   }

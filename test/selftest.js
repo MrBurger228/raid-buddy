@@ -128,3 +128,4 @@ require('./builder.test');
 require('./squad.test');
 require('./loot.test');
 require('./places.test');
+require('./align.test');

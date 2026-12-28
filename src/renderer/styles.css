@@ -847,7 +847,7 @@ button.on[data-act=poolDel] { background: var(--accent-soft); border-color: colo
 .qm.locked { opacity: .6; }
 
 /* схема карты: сохраняем пропорции, двигаем отдельным слоем видеокарты */
-.schema-img { object-fit: contain; }
+.schema-img { object-fit: fill; }
 .leaflet-schema-pane, .leaflet-schemaBase-pane { will-change: transform; }
 .schema-img.under { opacity: 0; }
 .leaflet-schema-pane .schema-img, .leaflet-schemaBase-pane .schema-img { will-change: transform; transform-origin: 0 0; }
