@@ -31,6 +31,40 @@ function translate(node, dict, key) {
   return node;
 }
 
+// Сколько в файле tarkov.dev точек каждого вида. По этим числам видно, что новый файл пришёл неполным: тогда вместо
+// него остаётся прежний, иначе с карты молча пропали бы цели квестов, выходы или ящики (так было 29.12.2026).
+const MAP_LISTS = ['extracts', 'transits', 'locks', 'hazards', 'spawns', 'bosses', 'lootContainers', 'lootLoose', 'stationaryWeapons', 'switches'];
+const isPos = (p) => !!p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z);
+function richness(name, json) {
+  const d = (json && json.data) || {}, n = {};
+  if (name === 'tasks') {
+    const list = Object.values(d.tasks || {});
+    n.tasks = list.length;
+    n.points = list.reduce((s, t) => s + (t.objectives || []).filter((o) => (o.zones || []).some((z) => isPos(z.position)) || (o.possibleLocations || []).some((l) => (l.positions || []).length)).length, 0);
+  } else if (name === 'maps') {
+    n.maps = Object.keys(d.maps || {}).length;
+    for (const m of Object.values(d.maps || {})) for (const k of MAP_LISTS) n[`${m.normalizedName}.${k}`] = (m[k] || []).filter((x) => k === 'bosses' || isPos(x.position)).length;
+  } else if (name === 'items') n.items = Object.keys(d.items || {}).length;
+  else n.all = Object.keys(d.hideoutStations || d.traders || d).length;
+  return n;
+}
+// Чего стало заметно меньше. Квесты и предметы почти не убывают, поэтому для них порог строже.
+// Списки до 5 штук не сравниваем: босс или выход могли убрать и в самой игре. Но пропавший целиком список — уже потеря.
+function shrunk(was, now) {
+  for (const [k, n] of Object.entries(was || {})) {
+    const m = now[k] || 0;
+    if (n && !m && (n >= 3 || !k.includes('.'))) return `${k}: ${n} → ${m}`;
+    if (n >= 5 && m < n * (k.includes('.') ? 0.8 : 0.98)) return `${k}: ${n} → ${m}`;
+  }
+  return '';
+}
+const KEEP_FULL = 3 * 24 * 3600e3; // если данных «мало» уже три дня, значит, так и в игре — берём новые
+// Пишем рядом и переименовываем: выключили компьютер на середине — останется прежний целый файл
+function writeWhole(file, text) {
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, file); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+}
+
 class DataManager {
   constructor(cacheDir, log = console.log) {
     this.cacheDir = cacheDir;
@@ -43,40 +77,47 @@ class DataManager {
 
   cachePath(name) { return path.join(this.cacheDir, name.replace(/[^\w.-]/g, '_') + '.json'); }
 
-  async fetchJson(url, cacheName, maxAgeMs, staleOk = false) {
+  // part — вид данных ('tasks', 'maps', …): новый файл сверяем с прежним, см. richness
+  async fetchJson(url, cacheName, maxAgeMs, staleOk = false, part = '') {
     const file = this.cachePath(cacheName);
-    let stat = null;
-    try { stat = fs.statSync(file); } catch { /* нет кэша */ }
-    if (stat && Date.now() - stat.mtimeMs < maxAgeMs) {
-      return JSON.parse(fs.readFileSync(file, 'utf8'));
-    }
+    let old = null, age = Infinity;
+    // испорченный файл — всё равно что никакого: скачаем заново
+    try { age = Date.now() - fs.statSync(file).mtimeMs; old = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { old = null; }
+    if (old && age < maxAgeMs) return old;
     // мгновенный старт: отдаём старый кэш, а свежие данные подтянем в фоне
-    if (stat && staleOk) {
-      this.sawStale = true;
-      return JSON.parse(fs.readFileSync(file, 'utf8'));
-    }
+    if (old && staleOk) { this.sawStale = true; return old; }
+    let text, json;
     try {
       const res = await fetch(url, { headers: { 'User-Agent': 'RaidBuddy/0.1' } });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const text = await res.text();
-      const json = JSON.parse(text);
-      fs.writeFileSync(file, text);
-      return json;
+      text = await res.text();
+      json = JSON.parse(text);
+      if (part && !(json && json.data)) throw new Error(T('пустой ответ'));
     } catch (err) {
-      if (stat) {
+      if (old) {
         this.log(T('Не удалось обновить {0} ({1}), использую кэш', url, err.message));
-        return JSON.parse(fs.readFileSync(file, 'utf8'));
+        return old;
       }
       throw Object.assign(new Error(T('Не удалось скачать {0}: {1}', url, err.message)), { offline: true });
     }
+    const lost = part && old && age < KEEP_FULL ? shrunk(richness(part, old), richness(part, json)) : '';
+    if (lost) {
+      this.log(T('tarkov.dev отдал неполные данные ({0}), оставляю прежние', lost));
+      return old; // файл не трогаем: он останется «старым», и при следующем обновлении спросим снова
+    }
+    // нет места или антивирус держит файл — работаем с тем, что скачали
+    try { writeWhole(file, text); } catch (err) { this.log(T('Не удалось сохранить кэш: {0}', err.message)); }
+    return json;
   }
 
   async endpoint(mode, name, maxAgeMs, staleOk) {
     const [base, tr] = await Promise.all([
-      this.fetchJson(`${API}/${mode}/${name}`, `${mode}_${name}`, maxAgeMs, staleOk),
+      this.fetchJson(`${API}/${mode}/${name}`, `${mode}_${name}`, maxAgeMs, staleOk, name),
       this.fetchJson(`${API}/${mode}/${name}_${gameLang()}`, `${mode}_${name}_${gameLang()}`, 24 * 3600e3, staleOk)
         .catch(() => this.otherNames(mode, name)),
     ]);
+    // внутреннее имя выхода: по нему цель квеста находит выход на карте
+    if (name === 'tasks') for (const t of Object.values(base.data.tasks)) for (const o of t.objectives || []) if (o.exitName) o.exit = o.exitName;
     if (name === 'maps') markExtracts(base.data.maps); // до перевода: условия ищем по внутренним именам
     return translate(base.data, tr.data || {}, '');
   }
@@ -91,10 +132,10 @@ class DataManager {
 
   async mapsConfig() {
     try {
-      return await this.fetchJson(MAPS_JSON_URL, 'maps_config', 24 * 3600e3);
-    } catch {
-      return JSON.parse(fs.readFileSync(path.join(__dirname, 'data', 'maps.json'), 'utf8'));
-    }
+      const list = await this.fetchJson(MAPS_JSON_URL, 'maps_config', 24 * 3600e3);
+      if (Array.isArray(list) && list.length) return list;
+    } catch { /* берём свой */ }
+    return JSON.parse(fs.readFileSync(path.join(__dirname, 'data', 'maps.json'), 'utf8'));
   }
 
   // Собрать бандл в этом потоке. Возвращает { json, stale }.
@@ -293,13 +334,19 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
       },
       objectives: (t.objectives || []).map((o) => {
         const out = pick(o, ['id', 'type', 'description', 'optional', 'count', 'maps', 'items', 'foundInRaid',
-          'questItem', 'markerItem', 'exitName', 'targetNames', 'requiredKeys', 'zones', 'possibleLocations', 'dogTagLevel']);
-        if (!(out.zones || []).length && !(out.possibleLocations || []).length) Object.assign(out, QUEST_POINTS[o.id]);
-        if (out.zones) out.zones = out.zones.map((z) => pick(z, ['map', 'position', 'outline', 'top', 'bottom']));
+          'questItem', 'markerItem', 'exitName', 'exit', 'targetNames', 'requiredKeys', 'zones', 'possibleLocations', 'dogTagLevel']);
+        if (!(out.zones || []).some((z) => isPos(z.position)) && !(out.possibleLocations || []).some((l) => (l.positions || []).some(isPos))) Object.assign(out, QUEST_POINTS[o.id]);
+        if (out.possibleLocations) out.possibleLocations = out.possibleLocations.map((l) => ({ ...l, positions: (l.positions || []).filter(isPos) }));
+        if (out.zones) out.zones = out.zones.filter((z) => isPos(z.position)).map((z) => pick(z, ['map', 'position', 'outline', 'top', 'bottom']));
         return out;
       }),
     };
   }
+
+  // Имени выхода может не быть в переводе карт, но оно есть в задании, где этот выход назван
+  const exitNames = {};
+  for (const t of Object.values(tasks.tasks)) for (const o of t.objectives || []) if (o.exit && o.exitName !== o.exit) exitNames[o.exit] = o.exitName;
+  const rawName = (n) => /_/.test(n || ''); // «Inside_t4» — внутреннее имя, игроку оно ничего не говорит
 
   const questItems = {};
   for (const q of Object.values(tasks.questItems || {})) {
@@ -346,8 +393,8 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
     for (const x of out) if (x.sure.length && out.some((y) => y !== x && y.key === x.key)) Object.assign(x, { may: [...x.sure, ...x.may], sure: [], split: true });
     return out;
   };
-  // Места ключей, которые знает только вики (отметка на её карте или ящик, где лежит ключ): в данных игры их нет,
-  // а в «Местах с фото» они есть — без них слой ключей и поиск лута показывали бы не все места.
+  // Места ключей, которых сейчас нет в данных игры, но они есть в «Местах с фото»: отметка с карты вики, ящик, где лежит ключ,
+  // или точка, пропавшая из очередного обновления tarkov.dev. Без них слой ключей и поиск лута показывали бы не все места.
   const wikiKeys = (m, loose) => {
     const db = PLACES[baseName(m.normalizedName)], out = new Map();
     const at = (l, p, far) => Math.hypot(l.x - p[0], l.z - p[2]) < far && (p[1] === null || Math.abs(l.y - p[1]) < 3);
@@ -355,10 +402,10 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
       const n = k.spawn ? indexOf(k.k) : -1;
       if (n < 0) continue;
       const exact = k.spawn.pts.filter((x) => x.p && !x.w);
-      for (const { p, w, c } of k.spawn.pts) {
-        if (!p || !(w || c)) continue;
+      for (const { p, w, c, m: only } of k.spawn.pts) {
+        if (!p || (only && !w && !c)) continue; // only — точка есть лишь в PvP, в PvE или на 21+
         // отметка вики неточная: если рядом есть точка игры с этим ключом и её не описывает другое место — это она и есть
-        if (loose.some((l) => l.all.includes(n) && at(l.position, p, 1.5) && !exact.some((x) => at(l.position, x.p, 0.1)))) continue;
+        if (loose.some((l) => l.all.includes(n) && at(l.position, p, 1.5) && !exact.some((x) => x.p !== p && at(l.position, x.p, 0.1)))) continue;
         const id = p.join(), l = out.get(id) || { position: { x: p[0], ...(p[1] === null ? {} : { y: p[1] }), z: p[2] }, items: [], all: [], gs: ['keys'], ...(w ? { wiki: 1 } : {}) };
         l.items.push(k.k); l.all.push(n);
         out.set(id, l);
@@ -366,9 +413,20 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
     }
     return [...out.values()];
   };
+  // Точка без координат уронила бы всю карту, а точки далеко за её краем — мусор в данных: на Заводе это десятки мест
+  // лута в 150 м от здания, и маршрут вёл бы к ним. Выходы за краем бывают настоящие, их не трогаем.
+  const EDGE = 40;
+  const clean = (m, cfg) => {
+    const out = { ...m }, b = cfg && cfg.bounds;
+    const inside = (p) => !b || [['x', 0], ['z', 1]].every(([k, i]) => p[k] > Math.min(b[0][i], b[1][i]) - EDGE && p[k] < Math.max(b[0][i], b[1][i]) + EDGE);
+    for (const k of MAP_LISTS) if (k !== 'bosses') out[k] = (m[k] || []).filter((x) => (isPos(x.position) || (x.wiki && x.position)) && (!/^loot/.test(k) || inside(x.position)));
+    return out;
+  };
   const outMaps = {};
-  for (const m of Object.values(maps.maps)) {
+  for (const rawMap of Object.values(maps.maps)) {
+    let m = rawMap;
     const cfg = cfgByKey[m.normalizedName] || cfgByKey[m.normalizedName.replace(/^night-/, '').replace(/-21$/, '').replace(/-dark$/, '')] || null;
+    m = clean(m, cfg);
     outMaps[m.id] = {
       id: m.id, name: m.name, nn: m.normalizedName, nameId: m.nameId, scene: m.scenePath,
       duration: m.raidDuration, players: m.players, wiki: m.wiki, minLvl: m.minPlayerLevel,
@@ -376,11 +434,11 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
         'tilePath', 'tileSize', 'minZoom', 'maxZoom', 'heightRange', 'layers', 'labels']) : null,
       bosses: (m.bosses || []).map((b) => ({
         mob: b.mob, chance: b.spawnChance,
-        locs: (b.spawnLocations || []).map((l) => ({ name: l.name, chance: l.chance, pos: (l.positions || [])[0] || null })),
+        locs: (b.spawnLocations || []).map((l) => ({ name: rawName(l.name) ? '' : l.name, chance: l.chance, pos: (l.positions || []).find(isPos) || null })),
         escorts: (b.escorts || []).map((e) => ({ mob: e.mob, amount: e.amount })),
       })),
-      extracts: (m.extracts || []).map((e) => pick(e, ['id', 'name', 'faction', 'position', 'outline', 'top', 'bottom', 'cond'])),
-      transits: (m.transits || []).map((e) => ({ id: e.id, name: e.description, to: e.map, position: e.position, top: e.top, bottom: e.bottom })),
+      extracts: (m.extracts || []).map((e) => ({ ...pick(e, ['id', 'name', 'faction', 'position', 'outline', 'top', 'bottom', 'cond', 'wiki']), name: exitNames[e.id] && e.name === e.id ? exitNames[e.id] : e.name })),
+      transits: (m.transits || []).map((e) => ({ id: e.id, name: e.description === e.id && maps.maps[e.map] ? T('Переход на: {0}{1}', maps.maps[e.map].name, '') : e.description, to: e.map, position: e.position, top: e.top, bottom: e.bottom })),
       locks: (m.locks || []).filter((l) => l.key).map((l) => ({ key: l.key, type: l.lockType, position: l.position, power: l.needsPower })),
       rooms: roomsOf(m),
       zones: DANGER_ZONES[baseName(m.normalizedName)] || [],

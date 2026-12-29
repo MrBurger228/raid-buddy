@@ -3,6 +3,7 @@ name: Сборка Windows и Android
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 # по умолчанию только чтение; право публиковать релиз есть только у шага release
@@ -10,7 +11,27 @@ permissions:
   contents: read
 
 jobs:
+  # Быстрые проверки: на каждый pull request и перед каждым релизом. Не прошли — релиза не будет.
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Проверки данных и логики
+        run: npm run check
+
+      - name: Проход по всем экранам в окне программы
+        run: xvfb-run -a npm run smoke
+
   windows:
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +62,7 @@ jobs:
           if-no-files-found: error
 
   android:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -90,7 +112,7 @@ jobs:
 
   release:
     if: github.ref == 'refs/heads/main'
-    needs: [windows, android]
+    needs: [check, windows, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

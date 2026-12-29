@@ -430,10 +430,10 @@ const Places = (() => {
 
 
   // ---------- фото прямо в окошке точки ----------
-  // Координаты из одних и тех же данных игры, поэтому совпадают почти точно. Метка с карты вики без высоты сюда не годится: этаж неизвестен
+  // Координаты из одних и тех же данных игры, но tarkov.dev с обновлениями сдвигает точки на полметра-метр. Метка с карты вики без высоты сюда не годится: этаж неизвестен
   // у отметки вики без высоты совпадает только она сама
   const samePlace = (a, p) => (a[1] === null ? p.y === undefined && a[0] === p.x && a[2] === p.z
-    : Math.hypot(a[0] - p.x, a[2] - p.z) < 1 && (p.y === undefined || Math.abs(a[1] - p.y) < 2));
+    : Math.hypot(a[0] - p.x, a[2] - p.z) < 1.5 && (p.y === undefined || Math.abs(a[1] - p.y) < 2));
   const phs = (l, x) => (l || []).map(([f, c]) => ({ f, c, ...x }));
   function gallery(list, title) {
     const seen = new Set();
@@ -583,7 +583,7 @@ const Places = (() => {
     for (const [, db] of maps) for (const p of Object.values(db.photos)) { const a = authors[p.by] = authors[p.by] || { n: 0, l: p.l || 'en' }; a.n++; if (!p.l) a.l = 'en'; }
     return `<div class="grid cols2"><div class="grid" style="align-content:start">
       <div class="card"><h3>${T('Что собрано по картам')}</h3>
-        <table class="src-t src-all"><tr><th></th>${REPORT.map(([, a]) => `<th>${SHORT[a]}</th>`).join('')}</tr>${maps.map(([nn, db]) => `<tr><td>${esc(nameOf(nn))}</td>${REPORT.map(([, a, b]) => { const r = db.report; return `<td class="${r[a] && r[a] === r[b] ? 'good' : r[a] ? '' : 'muted'}">${r[a] ? T('{0} из {1}', r[b], r[a]) : T('нет')}</td>`; }).join('')}</tr>`).join('')}</table>
+        <div class="tbl-x"><table class="src-t src-all"><tr><th></th>${REPORT.map(([, a]) => `<th>${SHORT[a]}</th>`).join('')}</tr>${maps.map(([nn, db]) => `<tr><td>${esc(nameOf(nn))}</td>${REPORT.map(([, a, b]) => { const r = db.report; return `<td class="${r[a] && r[a] === r[b] ? 'good' : r[a] ? '' : 'muted'}">${r[a] ? T('{0} из {1}', r[b], r[a]) : T('нет')}</td>`; }).join('')}</tr>`).join('')}</table></div>
         <div class="muted small" style="margin-top:8px">${T('Сколько записей с фото и сколько всего. Подробности по каждой карте ниже.')}</div></div>
       ${maps.map(([nn, db]) => { const r = db.report, x = conflicts(db); return `<details class="card src-m" ${nn === openMap ? 'open' : ''}><summary><h3>${esc(nameOf(nn))}</h3><span class="muted small">${T('фото: {0}', Object.keys(db.photos).length)}</span></summary>
         <div class="muted small" style="margin-bottom:8px">${T('Проверено {0}, версия игры {1}. Прочитано страниц вики: {2}.', date(db.checked), esc(db.game), db.pageCount)}</div>

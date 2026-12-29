@@ -86,9 +86,17 @@ function localize(c) {
   return { ...cond, s: T(c.s), t: T(c.t, ...args) };
 }
 
+// Выходы, которых в данных tarkov.dev нет, а в игре они есть. Точка — отметка интерактивной карты вики, переведённая в координаты
+// игры тем же способом, что и в tools/update-places.js; высоты на вики нет. Появится выход в данных — возьмём оттуда.
+// Маяк: https://escapefromtarkov.fandom.com/wiki/Map:Lighthouse, «Road to Reserve V-Ex», 5000 ₽ с каждого.
+const MISSING = {
+  lighthouse: [{ name: ' V-Ex_light', faction: 'pmc', position: { x: -327.6, z: -784.3 }, transferItem: { item: RUB, count: 5000 }, wiki: true }],
+};
+
 function markExtracts(maps) {
   const list = Object.values(maps || {});
   for (const m of list) {
+    for (const e of MISSING[m.normalizedName] || []) if (!(m.extracts || []).some((x) => x.name === e.name)) m.extracts = [...(m.extracts || []), { ...e }];
     for (const t of m.transits || []) t.id = t.description; // имя из данных игры: к нему привязаны фото
     for (const e of m.extracts || []) {
       e.id = e.name;
@@ -98,4 +106,4 @@ function markExtracts(maps) {
   }
 }
 
-module.exports = { markExtracts, condition, RULES };
+module.exports = { MISSING, markExtracts, condition, RULES };

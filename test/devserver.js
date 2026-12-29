@@ -92,5 +92,6 @@ listen(createHandler(ctx, { requireToken: false }), '127.0.0.1', port).then(() =
     { position: { x: 160, y: 1, z: 150 }, rotation: 30 },
     { position: { x: 175, y: 7.2, z: 170 }, rotation: 90 },
   ];
-  shots.forEach((s, i) => setTimeout(() => { const p = { ...s, mapId: fx.CUSTOMS, time: Date.now() }; raid.positions.push(p); broadcast('position', p); }, 3000 + i * 2000));
+  // NOPOS=1 — без снимков: они сами переключают телефон на карту
+  if (!process.env.NOPOS) shots.forEach((s, i) => setTimeout(() => { const p = { ...s, mapId: fx.CUSTOMS, time: Date.now() }; raid.positions.push(p); broadcast('position', p); }, 3000 + i * 2000));
 });

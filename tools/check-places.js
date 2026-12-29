@@ -14,9 +14,9 @@ const { DataManager } = require('../src/data');
     for (const m of Object.values(B.maps)) {
       const db = B.places[m.nn];
       if (!db) continue;
-      // отметка с карты вики неточная, ей хватает точки игры в полутора метрах
-      const near = (p, q, w) => Math.hypot(q.x - p[0], q.z - p[2]) < (w ? 1.5 : 0.1) && (p[1] === null || q.y === undefined || Math.abs(q.y - p[1]) < (w ? 3 : 0.1));
-      const loot = (id, x) => m.loose.some((l) => near(x.p, l.position, x.w) && l.all.includes(num.get(id)));
+      // отметка вики неточная, а tarkov.dev с обновлениями сдвигает точки до метра с лишним: хватает точки игры в полутора метрах
+      const near = (p, q) => Math.hypot(q.x - p[0], q.z - p[2]) < 1.5 && (p[1] === null || q.y === undefined || Math.abs(q.y - p[1]) < 3);
+      const loot = (id, x) => m.loose.some((l) => near(x.p, l.position) && l.all.includes(num.get(id)));
       const lost = [], look = (what, id, pts, ok) => pts.filter((x) => x.p && !x.m && !ok(id, x)).forEach((x) => lost.push(`  ${what} «${B.items[id] ? B.items[id].n : id}»: ${x.p.join(', ')}`));
       for (const k of db.keys) {
         if (k.spawn) look('ключ', k.k, k.spawn.pts, loot);
