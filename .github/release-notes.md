@@ -1,3 +1,14 @@
+**What's new in 1.8.7**
+
+Quest objectives no longer disappear from the map when tarkov.dev sends quest data without coordinates. The app now keeps its own copy of them.
+
+**Что нового в 1.8.7**
+
+- **Цели квестов больше не пропадают с карты.** Иногда tarkov.dev отдаёт квесты без координат, и программа до 6 часов показывала пустую карту. Теперь у неё есть свой запас координат на все карты.
+- В PvP появились цели, которых в данных не хватало: например, у квеста «Сечь поляну» места закладки.
+- Цель на другом этаже видно лучше, а в её окошке написано, какой это этаж.
+- Если на карте отмечены не все места квестового предмета, окошко так и пишет, остальные смотрите на фото.
+
 **What's new in 1.8.6**
 
 Upper floors on Streets of Tarkov are now drawn where their loot, doors and your position are. Each floor of each building is aligned separately.

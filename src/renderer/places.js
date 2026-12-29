@@ -472,7 +472,12 @@ const Places = (() => {
     const d = data(), e = d && d.entries.get('k:' + key);
     return e && e.rec.spawn ? cardBtn(e.id, 'key', T('Где лежит ключ')) + ' ' : '';
   }
-  function questPhotos(id) { const d = data(), e = d && d.entries.get('q:' + id); return e ? gallery(phs(e.quest.ph), e.name) : ''; }
+  function questPhotos(id) {
+    const d = data(), e = d && d.entries.get('q:' + id);
+    if (!e) return '';
+    const [wiki, own] = (e.quest.x || '').match(/\d+/g) || []; // «мест на вики: 5, точек в данных tarkov.dev: 1»
+    return (Number(wiki) > Number(own) ? `<div class="small warn" style="margin-top:6px">${ic('triangle-alert', 'sm')} ${T('Отмечены не все места ({0}). Остальные смотрите на фото.', esc(e.quest.x))}</div>` : '') + gallery(phs(e.quest.ph), e.name);
+  }
   function exitPhotos(id, name) {
     const d = data(), e = d && d.db.exits[id];
     return e ? (e.x ? `<div class="small warn" style="margin-top:6px">${ic('triangle-alert', 'sm')} ${T('Источники расходятся: {0}', esc(e.x))}</div>` : '') + gallery(phs(e.ph), name) : '';

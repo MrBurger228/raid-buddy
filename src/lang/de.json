@@ -225,6 +225,7 @@
  "Вы здесь": "Du bist hier",
  "x {0}, z {1}, высота {2}": "x {0}, z {1}, Höhe {2}",
  "возможное место предмета": "möglicher Fundort",
+ "Отмечены не все места ({0}). Остальные смотрите на фото.": "Nicht alle Orte sind markiert ({0}). Die übrigen siehst du auf den Fotos.",
  "Контейнер": "Behälter",
  "Для этой карты нет интерактивной схемы.": "Für diese Karte gibt es kein interaktives Schema.",
  "Не удалось загрузить схему карты": "Kartenschema konnte nicht geladen werden",

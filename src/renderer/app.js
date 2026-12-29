@@ -814,11 +814,11 @@ const MapView = (() => {
 
   // метки не с выбранного этажа — полупрозрачные, подписи мест — только своего этажа
   function refreshFloorFade() {
-    for (const { m, p } of markersMeta) {
+    for (const { m, p, g } of markersMeta) {
       const el = m.getElement && m.getElement();
       if (!el || p.y === undefined) continue;
       const mk = el.querySelector('.mk');
-      if (mk) mk.classList.toggle('off', !onFloor(p));
+      if (mk) { mk.classList.toggle('off', !onFloor(p)); mk.classList.toggle('quest', g === 'quests'); }
     }
     for (const { m, on } of labels) { const el = m.getElement(); if (el) el.style.display = !on || on.has(floorNow()) ? '' : 'none'; }
   }
@@ -891,15 +891,15 @@ const MapView = (() => {
       if (taskStatus(t.id) !== 'active' || isDeferred(t.id)) continue;
       for (const o of t.objectives) {
         if (objComplete(o)) continue;
-        const popup = (may = '') => `<b>${esc(t.name)}</b><br>${ic(OBJ_ICON[o.type] || 'circle', 'sm')} ${esc(o.description)}<br><span class="muted">${esc(trader(t.trader).name)}</span>${may}${Places.questPhotos(t.id)}`;
+        const popup = (p, may = '') => `<b>${esc(t.name)}</b><br>${ic(OBJ_ICON[o.type] || 'circle', 'sm')} ${esc(o.description)}<br><span class="muted">${esc(trader(t.trader).name)}${hasFloors() && p.y !== undefined ? ' · ' + esc(floorName(floorFor(p))) : ''}</span>${may}${Places.questPhotos(t.id)}`;
         for (const z of o.zones || []) {
           if (!ids.includes(z.map) || !z.position) continue;
-          addMarker('quests', { ...z.position, y: z.position.y }, '#ff8c3a', () => popup(), { size: 22, text: 'target', label: t.name, search: t.name + ' ' + (o.description || '') });
+          addMarker('quests', { ...z.position, y: z.position.y }, '#ff8c3a', () => popup(z.position), { size: 22, text: 'target', label: t.name, search: t.name + ' ' + (o.description || '') });
           addOutline('quests', z.outline, '#ff8c3a');
         }
         for (const loc of o.possibleLocations || []) {
           if (!ids.includes(loc.map)) continue;
-          for (const p of loc.positions || []) addMarker('quests', p, '#ffb13a', () => popup(`<br><i>${T('возможное место предмета')}</i>`), { size: 18, text: 'circle-help', label: t.name });
+          for (const p of loc.positions || []) addMarker('quests', p, '#ffb13a', () => popup(p, `<br><i>${T('возможное место предмета')}</i>`), { size: 18, text: 'circle-help', label: t.name });
         }
       }
     }
