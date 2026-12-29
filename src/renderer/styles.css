@@ -202,6 +202,7 @@ kbd { font-family: var(--font-head); font-size: 12px; background: var(--panel3);
 .mk:hover { transform: scale(1.18); }
 .mk .i { width: 62%; height: 62%; stroke-width: 2.6; }
 .mk.off { opacity: .25; }
+.mk.off.quest { opacity: .6; } /* цель квеста на другом этаже должна быть заметна */
 .player { width: 40px; height: 40px; position: relative; }
 .player .ring { position: absolute; inset: 8px; border-radius: 50%; background: rgba(255,215,94,.25); animation: pulse 1.8s ease-out infinite; }
 .player svg { position: absolute; inset: 0; width: 40px; height: 40px; filter: drop-shadow(0 0 4px #000); transition: transform .3s ease-out; }

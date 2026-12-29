@@ -225,6 +225,7 @@
  "Вы здесь": "You are here",
  "x {0}, z {1}, высота {2}": "x {0}, z {1}, height {2}",
  "возможное место предмета": "possible item location",
+ "Отмечены не все места ({0}). Остальные смотрите на фото.": "Not every spot is marked ({0}). See the photos for the rest.",
  "Контейнер": "Container",
  "Для этой карты нет интерактивной схемы.": "There is no interactive drawing for this map.",
  "Не удалось загрузить схему карты": "Could not load the map drawing",

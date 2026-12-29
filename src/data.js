@@ -223,6 +223,8 @@ const CONTAINER_LOOT = require('./data/container-loot.json');
 // Что лежит за дверями под ключ (tools/update-locked-rooms.js).
 const LOCKED_ROOMS = require('./data/locked-rooms.json').keys;
 const CONTAINER_SPAWN = require('./data/container-spawn.json');
+// Запас координат целей квестов: в данных tarkov.dev они иногда пропадают (tools/update-quest-points.js).
+const QUEST_POINTS = require('./data/quest-points.json');
 const DANGER_ZONES = require('./data/danger-zones.json');
 const PLACES = require('./places').all();
 // ночные и «21+» версии карты — та же местность
@@ -292,6 +294,7 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
       objectives: (t.objectives || []).map((o) => {
         const out = pick(o, ['id', 'type', 'description', 'optional', 'count', 'maps', 'items', 'foundInRaid',
           'questItem', 'markerItem', 'exitName', 'targetNames', 'requiredKeys', 'zones', 'possibleLocations', 'dogTagLevel']);
+        if (!(out.zones || []).length && !(out.possibleLocations || []).length) Object.assign(out, QUEST_POINTS[o.id]);
         if (out.zones) out.zones = out.zones.map((z) => pick(z, ['map', 'position', 'outline', 'top', 'bottom']));
         return out;
       }),
