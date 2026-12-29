@@ -5,7 +5,6 @@ const { app, BrowserWindow } = require('electron');
 
 const PORT = 7811, PHONE = 7812, LANGS = ['ru', 'en', 'de', 'fr', 'kk'];
 process.argv[2] = String(PORT); process.env.PHONE = String(PHONE); process.env.NOPOS = '1';
-app.commandLine.appendSwitch('no-sandbox');
 app.disableHardwareAcceleration();
 app.on('window-all-closed', () => {});
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
