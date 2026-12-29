@@ -72,7 +72,10 @@ const setProgress = (ops) => (NET && NET.down ? Promise.resolve().then(() => pro
   toast(T('Отметка не сохранилась: нет связи с компьютером'), 'wifi-off', 3500);
   throw e;
 }));
-const setSettings = (patch) => api('/api/settings', patch).then((r) => { if (r.settings) Object.assign(S.settings, r.settings); if (!langCheck()) applyTheme(); });
+// Телефон не меняет настройки компьютера, поэтому вид карты у него свой
+const mapStyle = () => (S.remote && localStorage.getItem('rb_style')) || S.settings.mapStyle;
+let ownSettings = 0; // когда настройку меняли отсюда
+const setSettings = (patch) => (ownSettings = Date.now(), api('/api/settings', patch).then((r) => { if (r.settings) Object.assign(S.settings, r.settings); if (!langCheck()) applyTheme(); }));
 const openUrl = (url) => {
   if (S && !S.remote) api('/api/action', { type: 'openExternal', url }); else window.open(url, '_blank');
 };
@@ -154,16 +157,15 @@ const OBJ_RU = {
 const objIc = (o) => `<span class="oi" title="${OBJ_RU[o.type] || ''}">${ic(OBJ_ICON[o.type] || 'circle', 'sm')}</span>`;
 
 // Ссылаются ли цели квеста на карту.
-function mapGroup(mapId) {
-  const m = B.maps[mapId];
-  if (!m) return [mapId];
-  const base = m.nn.replace(/^night-/, '').replace(/-21$/, '').replace(/-dark$/, '').replace(/-tutorial$/, '');
-  return Object.values(B.maps).filter((x) => x.nn.replace(/^night-/, '').replace(/-21$/, '').replace(/-dark$/, '').replace(/-tutorial$/, '') === base).map((x) => x.id);
-}
+const mapGroup = (mapId) => QuestPoints.group(B, mapId);
 function objOnMaps(o, t, ids) {
   if (o.maps && o.maps.length) return o.maps.some((m) => ids.includes(m));
   return !!(t.map && ids.includes(t.map));
 }
+const objPoints = (o, ids) => QuestPoints.of(B, o, ids);
+// цели, которые делают в определённом месте: если его координат нет в источниках, так и пишем
+const AT_PLACE = new Set(['visit', 'mark', 'plantItem', 'plantQuestItem', 'findQuestItem', 'useItem']);
+const allMapIds = () => Object.keys(B.maps);
 
 // ---------- индекс нужных предметов ----------
 function buildNeed() {
@@ -196,7 +198,7 @@ function buildNeed() {
 // cond приходит с данными (src/extracts.js): нет — выход без условий
 const exitGroup = (e) => (e.faction === 'pmc' ? (e.cond ? 'pmcif' : 'pmc') : e.faction === 'scav' ? 'scav' : 'shared');
 function exitPopup(e, who) {
-  const c = e.cond, head = `<b>${esc(e.name)}</b><br>${T('Выход: {0}', who)}`;
+  const c = e.cond, head = `<b>${esc(e.name)}</b><br>${T('Выход: {0}', who)}${e.wiki ? `<div class="small warn">${ic('circle-help', 'sm')} ${T('Примерная точка с карты вики')}</div>` : ''}`;
   if (e.faction === 'scav') return head;
   if (!c) return `${head}<div class="exit-cond free">${ic('circle-check', 'sm')} ${T('Без условий')}</div><div class="muted small">${T('Открыт, если есть в вашем списке: в рейде дважды нажмите O.')}</div>`;
   return `${head}<div class="exit-cond">${ic(c.ic, 'sm')} ${c.unknown ? T('Не проверен') : T('С условием')}</div><div class="small">${esc(c.t)}</div>
@@ -892,14 +894,12 @@ const MapView = (() => {
       for (const o of t.objectives) {
         if (objComplete(o)) continue;
         const popup = (p, may = '') => `<b>${esc(t.name)}</b><br>${ic(OBJ_ICON[o.type] || 'circle', 'sm')} ${esc(o.description)}<br><span class="muted">${esc(trader(t.trader).name)}${hasFloors() && p.y !== undefined ? ' · ' + esc(floorName(floorFor(p))) : ''}</span>${may}${Places.questPhotos(t.id)}`;
-        for (const z of o.zones || []) {
-          if (!ids.includes(z.map) || !z.position) continue;
-          addMarker('quests', { ...z.position, y: z.position.y }, '#ff8c3a', () => popup(z.position), { size: 22, text: 'target', label: t.name, search: t.name + ' ' + (o.description || '') });
-          addOutline('quests', z.outline, '#ff8c3a');
-        }
-        for (const loc of o.possibleLocations || []) {
-          if (!ids.includes(loc.map)) continue;
-          for (const p of loc.positions || []) addMarker('quests', p, '#ffb13a', () => popup(p, `<br><i>${T('возможное место предмета')}</i>`), { size: 18, text: 'circle-help', label: t.name });
+        const pts = objPoints(o, ids), own = pts.some((x) => x.map === mapId);
+        for (const x of pts) {
+          if (x.exit && own && x.map !== mapId) continue; // у дневной и ночной карты выходы одни и те же
+          const may = x.may ? `<br><i>${T('возможное место предмета')}</i>` : x.exit ? `<br>${ic('door-open', 'sm')} ${esc(x.exit)}` : '';
+          addMarker('quests', x.p, x.may ? '#ffb13a' : '#ff8c3a', () => popup(x.p, may), { size: x.may ? 18 : 22, text: x.may ? 'circle-help' : 'target', label: t.name, search: t.name + ' ' + (o.description || ''), dx: x.exit ? -20 : 0 });
+          if (x.zone) addOutline('quests', x.zone.outline, '#ff8c3a');
         }
       }
     }
@@ -932,7 +932,7 @@ const MapView = (() => {
     map.getPane('schemaBase').style.pointerEvents = 'none'; map.getPane('rooms').style.pointerEvents = 'none'; map.getPane('routeLine').style.pointerEvents = 'none';
     canvas = L.canvas({ padding: LITE ? 0.25 : 0.4, pane: 'dots', tolerance: L.Browser.mobile ? 8 : 2 });
     const bounds = getBounds(cfg.bounds);
-    const useSat = S.settings.mapStyle === 'sat' && cfg.tilePath;
+    const useSat = mapStyle() === 'sat' && cfg.tilePath;
     if (useSat || !cfg.svgPath) {
       baseTiles = L.tileLayer(cfg.tilePath, { tileSize: cfg.tileSize || 256, bounds, maxZoom, maxNativeZoom: cfg.maxZoom }).addTo(map);
     } else {
@@ -972,7 +972,7 @@ const MapView = (() => {
       const mob = B.mobs[b.mob];
       for (const l of b.locs) {
         if (!l.pos) continue;
-        addMarker('bosses', l.pos, '#e0534a', `<b>${esc(mob ? mob.name : b.mob)}</b><br>${T('Шанс появления: {0}%', Math.round(b.chance * 100))}<br>${esc(l.name)} (${Math.round((l.chance || 0) * 100)}%)`, { size: 26, text: 'skull', search: (mob ? mob.name : b.mob) + ` ${T('босс')} ` + l.name, label: mob ? mob.name : b.mob });
+        addMarker('bosses', l.pos, '#e0534a', `<b>${esc(mob ? mob.name : b.mob)}</b><br>${T('Шанс появления: {0}%', Math.round(b.chance * 100))}<br>${esc(l.name) || T('Это место')} (${Math.round((l.chance || 0) * 100)}%)`, { size: 26, text: 'skull', search: (mob ? mob.name : b.mob) + ` ${T('босс')} ` + l.name, label: mob ? mob.name : b.mob });
       }
     }
     // мелких точек бывают тысячи — рисуем их значками на canvas, это намного быстрее DOM-маркеров
@@ -1357,13 +1357,14 @@ const MapView = (() => {
     if (!groups.custom) return;
     groups.custom.clearLayers();
     counts.custom = 0; sidx = sidx.filter((e) => e.g !== 'custom');
-    for (const mk of (S.progress.markers[mapId] || [])) {
+    // день и ночь, Эпицентр и Эпицентр 21+ — одна местность, метки у них общие
+    for (const [on, mk] of mapGroup(mapId).flatMap((k) => (S.progress.markers[k] || []).map((x) => [k, x]))) {
       const m = addMarker('custom', mk, mk.color || '#4fb3ff', `<b>${esc(mk.text || T('Метка'))}</b><br><button class="small" data-act="delMarker" data-id="${esc(mk.id)}">${T('Удалить')}</button>`, { size: 22, text: 'star', label: mk.text });
       m.on('popupopen', (ev) => {
         const btn = ev.popup.getElement().querySelector('[data-act=delMarker]');
         if (btn) btn.onclick = () => {
-          const list = (S.progress.markers[mapId] || []).filter((x) => x.id !== mk.id);
-          setProgress([{ section: 'markers', key: mapId, value: list.length ? list : null }]);
+          const list = (S.progress.markers[on] || []).filter((x) => x.id !== mk.id);
+          setProgress([{ section: 'markers', key: on, value: list.length ? list : null }]);
           map.closePopup();
         };
       });
@@ -1419,8 +1420,9 @@ const MapView = (() => {
     setTimeout(() => input.focus(), 50);
     const save = () => {
       const color = (el.querySelector('input[name=mkc]:checked') || {}).value;
-      const last = (S.raid.positions || []).slice(-1)[0];
-      const mk = { id: Date.now().toString(36), x: latlng.lng, z: latlng.lat, y: last ? last.position.y : undefined, text: input.value.trim(), color };
+      // высоту знаем, только если метка рядом с вами; иначе она без этажа и видна на всех
+      const me = lastPos(), at = { x: latlng.lng, z: latlng.lat };
+      const mk = { id: Date.now().toString(36), ...at, y: me && LootFinder.dist(me, at) < 15 ? me.y : undefined, text: input.value.trim(), color };
       const toSquad = el.querySelector('#mkSquad');
       if (toSquad && toSquad.checked) {
         api('/api/squad', { type: 'mark', mapId, x: mk.x, z: mk.z, y: mk.y, text: mk.text })
@@ -1469,7 +1471,9 @@ const MapView = (() => {
     floorName: (f) => floorName(f),
     current: () => mapId, alive: () => !!map && document.body.contains(map.getContainer()),
     drawSquad: () => { if (map) drawSquad(); },
-    refreshQuests: () => { if (!map) return; groups.quests.clearLayers(); markersMeta = markersMeta.filter((x) => x.g !== 'quests' && x.g !== 'custom'); questMarkers(); drawCustom(); refreshFloorFade(); },
+    refreshQuests: () => { if (!map) return; groups.quests.clearLayers(); markersMeta = markersMeta.filter((x) => x.g !== 'quests' && x.g !== 'custom'); questMarkers(); drawCustom(); refreshFloorFade(); renderLayerList(); },
+    // пришли новые данные: метки строим заново, вид карты и этаж остаются
+    rebuild: () => { if (!map || !B.maps[mapId]) return; const f = ui.map.follow; ui.map.follow = false; build(mapId); ui.map.follow = f; renderMapInfo(); },
     centre: () => { ui.map.follow = true; drawPlayer(true); },
     invalidate: () => map && map.invalidateSize(),
   };
@@ -1569,11 +1573,11 @@ function renderTop() {
   const phase = { menu: T('В меню'), loading: T('Загрузка рейда'), raid: T('В рейде') }[S.raid.phase] || '';
   const mapTxt = S.raid.mapId ? mapName(S.raid.mapId) : T('карта не определена');
   $('#topL').innerHTML = `
-    <select id="modeSel" title="${T('Режим игры')}">
+    ${S.remote ? `<span class="pill" id="modeSel" title="${T('Режим игры')}">${S.settings.gameMode === 'pve' ? 'PvE' : 'PvP'}</span><span class="pill hide-m">${T('Уровень')} ${Number(S.settings.playerLevel) || 1}</span>` : `<select id="modeSel" title="${T('Режим игры')}">
       <option value="regular" ${S.settings.gameMode !== 'pve' ? 'selected' : ''}>PvP</option>
       <option value="pve" ${S.settings.gameMode === 'pve' ? 'selected' : ''}>PvE</option>
     </select>
-    <label class="pill hide-m" title="${T('Ваш уровень в игре — от него зависит, какие квесты доступны')}">${T('Уровень')} <input id="lvlInput" type="number" min="1" max="79" value="${S.settings.playerLevel}" style="width:58px;padding:2px 6px"></label>
+    <label class="pill hide-m" title="${T('Ваш уровень в игре — от него зависит, какие квесты доступны')}">${T('Уровень')} <input id="lvlInput" type="number" min="1" max="79" value="${S.settings.playerLevel}" style="width:58px;padding:2px 6px"></label>`}
     <span class="pill accent mapPill">${ic(S.raid.phase === 'raid' ? 'crosshair' : 'map', 'sm')} <span class="ell">${phase ? phase + ': ' : ''}${esc(mapTxt)}</span></span>
     ${raidTimer()}
     <span class="pill hide-m" title="${T('Время в Таркове: левое и правое — те же два варианта, что при выборе времени рейда')}">${ic('clock', 'sm')} <b class="tt1">${tarkovTime(false)}</b><span class="muted">·</span><b class="tt2">${tarkovTime(true)}</b></span>
@@ -1582,8 +1586,8 @@ function renderTop() {
     <span class="pill hide-m" title="${esc(st.screenshotsPath || '')}"><span class="dot ${st.shotsFound ? 'good' : 'warn'}"></span>${T('Скриншоты')}</span>
     ${S.remote ? `<span class="pill pcLink ${Link.state() === 'ok' ? 'live' : 'down'}" title="${Link.state() === 'ok' ? T('Связь с ПК есть') : T('Связи с ПК нет, подключаюсь снова')}">${ic(Link.state() === 'ok' ? 'wifi' : 'wifi-off', 'sm')} <span class="lbl">${Link.state() === 'ok' ? T('связь с ПК') : T('нет связи')}</span></span>${IN_APP ? `<button class="icon-btn pcBtn" data-act="appChangePc" title="${T('Подключиться к другому компьютеру')}">${ic('monitor')}</button>` : ''}` : `${S.phones ? `<span class="pill live hide-m" title="${T('Телефон открыт и получает вашу позицию')}">${ic('smartphone', 'sm')} ${T('телефон на связи')}</span>` : ''}<a class="icon-btn" href="#guide" title="${T('Гид новичка')}">${ic('circle-help')}</a>`}
     ${updateBanner()}`;
-  $('#modeSel').onchange = (e) => setSettings({ gameMode: e.target.value, autoGameMode: false }).then(() => toast(T('Режим переключён. Автоопределение по логам выключено, включить можно в настройках.')));
-  $('#lvlInput').onchange = (e) => setSettings({ playerLevel: Math.max(1, Math.min(79, Number(e.target.value) || 1)) }).then(() => { buildNeed(); render(); });
+  if (!S.remote) $('#modeSel').onchange = (e) => setSettings({ gameMode: e.target.value, autoGameMode: false }).then(() => toast(T('Режим переключён. Автоопределение по логам выключено, включить можно в настройках.')));
+  if (!S.remote) $('#lvlInput').onchange = (e) => setSettings({ playerLevel: Math.max(1, Math.min(79, Number(e.target.value) || 1)) }).then(() => { buildNeed(); render(); });
 }
 setInterval(() => {
   if (!S || !B) return;
@@ -1730,7 +1734,7 @@ function viewMap() {
       <button data-act="openSide" data-v="layers" id="layersBtn" title="${T('Что показывать на карте')}">${ic('layers', 'sm')} <span>${T('Слои')}</span></button>
       <button data-act="centre" id="followBtn" class="${ui.map.follow ? 'on' : ''}" title="${T('Держать карту на вашей позиции')}">${ic('locate-fixed', 'sm')} <span class="t2">${T('За мной')}</span></button>
       <button data-act="ruler" id="rulerBtn" title="${T('Линейка: кликайте по карте, чтобы измерить расстояние в метрах')}">${ic('ruler', 'sm')} <span class="t2">${T('Линейка')}</span></button>
-      ${B.maps[cur] && B.maps[cur].cfg && B.maps[cur].cfg.tilePath && B.maps[cur].cfg.svgPath ? `<button data-act="mapStyle" title="${T('Переключить вид: схема или спутник')}">${ic('image', 'sm')} <span class="t2">${S.settings.mapStyle === 'sat' ? T('Схема') : T('Спутник')}</span></button>` : ''}
+      ${B.maps[cur] && B.maps[cur].cfg && B.maps[cur].cfg.tilePath && B.maps[cur].cfg.svgPath ? `<button data-act="mapStyle" title="${T('Переключить вид: схема или спутник')}">${ic('image', 'sm')} <span class="t2">${mapStyle() === 'sat' ? T('Схема') : T('Спутник')}</span></button>` : ''}
       <button data-act="mapFull" title="${T('Карта на весь экран')}" class="hide-m">${ic('maximize', 'sm')}</button>
     </div>
     <div class="floors" id="floors"></div>
@@ -1940,7 +1944,7 @@ function renderMapInfo() {
   const plan = raidPlan(mapGroup(m.id));
   const q = S.squad;
   const mates = q && q.active ? q.members.filter((x) => mapGroup(m.id).includes(x.mapId)) : [];
-  box.innerHTML = `${mates.length ? `<div class="legend-sect">${T('Отряд на этой карте')}</div>${mates.map((x) => `<div class="small row"><span class="dot" style="background:${x.color}"></span><b>${esc(x.name)}</b><span class="muted">${x.posTime ? esc(agoText(x.posTime)) : T('позиции нет')}</span></div>`).join('')}` : ''}<div class="legend-sect">${T('Ваши задачи здесь')}</div>${plan.tasks.length ? plan.tasks.map(({ t, objs }) => `<div class="small" style="margin-bottom:8px"><b>${esc(t.name)}</b>${objs.map((o) => `<div class="obj"><input type="checkbox" data-obj="${o.id}" data-count="${o.count || 1}" ${objComplete(o) ? 'checked' : ''}><span class="txt">${esc(o.description)}</span></div>`).join('')}</div>`).join('') : `<div class="muted small">${T('Нет активных задач на этой карте.')}</div>`}
+  box.innerHTML = `${mates.length ? `<div class="legend-sect">${T('Отряд на этой карте')}</div>${mates.map((x) => `<div class="small row"><span class="dot" style="background:${x.color}"></span><b>${esc(x.name)}</b><span class="muted">${x.posTime ? esc(agoText(x.posTime)) : T('позиции нет')}</span></div>`).join('')}` : ''}<div class="legend-sect">${T('Ваши задачи здесь')}</div>${plan.tasks.length ? plan.tasks.map(({ t, objs }) => `<div class="small" style="margin-bottom:8px"><b>${esc(t.name)}</b>${objs.map((o) => `<div class="obj"><input type="checkbox" data-obj="${o.id}" data-count="${o.count || 1}" ${objComplete(o) ? 'checked' : ''}><span class="txt grow">${esc(o.description)}${objPoints(o, mapGroup(m.id)).length || !AT_PLACE.has(o.type) ? '' : ` <span class="muted no-pt">${T('· места на карте нет')}</span>`}</span>${objPoints(o, mapGroup(m.id)).length ? `<button class="small icon-btn" data-act="oMap" data-id="${o.id}" title="${T('На карте')}">${ic('map-pin', 'sm')}</button>` : ''}</div>`).join('')}</div>`).join('') : `<div class="muted small">${T('Нет активных задач на этой карте.')}</div>`}
     <div class="legend-sect">${T('Боссы')}</div>${m.bosses.filter((b) => b.chance > 0).map((b) => `<div class="small">${ic('skull', 'sm')} ${esc((B.mobs[b.mob] || {}).name || b.mob)} — ${Math.round(b.chance * 100)}%</div>`).join('') || `<div class="muted small">${T('нет')}</div>`}`;
 }
 function afterMap() {
@@ -2123,7 +2127,7 @@ function taskCard(t, st) {
         ${st !== 'done' ? `<button class="small primary" data-act="qSet" data-id="${t.id}" data-v="done">${ic('check', 'sm')} ${T('Выполнил')}</button>` : ''}
         ${st !== 'done' && st !== 'failed' ? `<button class="small" data-act="qDefer" data-id="${t.id}" title="${T('Отложенный квест не попадает в план рейда, на карту и в «Ключи для квестов»')}">${ic(isDeferred(t.id) ? 'play' : 'pause', 'sm')} ${isDeferred(t.id) ? T('Вернуть') : T('Отложить')}</button>` : ''}
         ${S.progress.tasks[t.id] ? `<button class="small" data-act="qSet" data-id="${t.id}" data-v="">${T('Сбросить')}</button>` : ''}
-        ${t.objectives.some((o) => (o.zones || []).length || (o.possibleLocations || []).length) ? `<button class="small" data-act="qMap" data-id="${t.id}">${ic('map-pin', 'sm')} ${T('На карте')}</button>` : ''}
+        ${t.objectives.some((o) => objPoints(o, allMapIds()).length) ? `<button class="small" data-act="qMap" data-id="${t.id}">${ic('map-pin', 'sm')} ${T('На карте')}</button>` : ''}
         ${t.wiki ? `<button class="small" data-act="url" data-url="${esc(t.wiki)}">${T('Вики')}</button>` : ''}
       </div>
     </div></div>`;
@@ -2285,7 +2289,7 @@ function viewNeeded() {
     <span class="spacer"></span><label class="search">${ic('search', 'sm')}<input data-input="nSearch" placeholder="${T('Фильтр…')}" value="${esc(f.q)}"></label>
   </div>
   <div class="muted small" style="margin-bottom:8px">${T('Предметов: {0}. Отмечайте «есть», чтобы не забыть, что уже лежит в схроне. Предметы с пометкой FIR должны быть найдены в рейде — не продавайте их!', rows.length)}</div>
-  <div class="list">${rows.map((r) => `<div class="li">
+  <div class="list">${rows.map((r) => `<div class="li li-wide">
     ${iconImg(r.it)}
     <div class="grow" style="min-width:0"><b>${esc(r.it.n)}</b> ${r.fir ? '<span class="tag fir">FIR</span>' : ''}
       <div class="muted small">${[...r.quests.map((x) => ic('scroll-text', 'sm') + ' ' + esc(B.tasks[x.task].name) + ' ×' + x.count), ...r.hide.map((x) => ic('house', 'sm') + ' ' + esc(B.stations[x.station].name) + ' ' + x.level + ' ×' + x.count), r.kappa ? ic('trophy', 'sm') + ` ${T('Каппа')}` : ''].filter(Boolean).join(' · ')}</div></div>
@@ -2349,7 +2353,7 @@ function viewKeys() {
       const have = S.progress.have[k.id] || 0;
       const price = ammoPrice(it);
       const locks = keyLocks(k.id);
-      return `<div class="li key-row ${k.state}">
+      return `<div class="li li-wide key-row ${k.state}">
         ${iconImg(it)}
         <div class="grow" style="min-width:0"><div><b>${esc(it.n)}</b> ${have ? `<span class="tag good-tag">${ic('check', 'sm')} ${T('в схроне: {0}', have)}</span>` : ''}</div>
           <div class="qchips">${k.tasks.map((t) => { const st = taskStatus(t.id); return `<span class="qchip st-${st}${isDeferred(t.id) ? ' deferred' : ''}" title="${T('{0} · ур. {1} · {2}', esc(trader(t.trader).name), t.lvl, STATUS_RU[st])}">${esc(t.name)} <span class="muted">${esc(trader(t.trader).name)}</span></span>`; }).join('')}</div>
@@ -2505,7 +2509,7 @@ function viewBosses() {
     <img src="${esc(mob.img || '')}" alt="" loading="lazy">
     <div class="grow"><h3>${esc(mob.name)}</h3>
       <div class="small">${T('<b>Здоровье:</b> {0}', mob.health || '?')} ${mob.parts.length ? `<span class="muted">(${mob.parts.map((p) => `${esc(p.part)} ${p.max}`).join(', ')})</span>` : ''}</div>
-      <div class="small" style="margin-top:6px">${list.map(({ m, b }) => `<div>${ic('map', 'sm')} <b>${esc(m.name)}</b> — ${Math.round(b.chance * 100)}%${b.locs.length ? ` <span class="muted">(${b.locs.map((l) => esc(l.name)).slice(0, 5).join(', ')})</span>` : ''}${b.escorts.length ? ` ${T('· охрана: {0}', b.escorts.map((e) => esc((B.mobs[e.mob] || {}).name || e.mob)).join(', '))}` : ''}</div>`).join('')}</div>
+      <div class="small" style="margin-top:6px">${list.map(({ m, b }) => `<div>${ic('map', 'sm')} <b>${esc(m.name)}</b> — ${Math.round(b.chance * 100)}%${b.locs.some((l) => l.name) ? ` <span class="muted">(${[...new Set(b.locs.map((l) => esc(l.name)).filter(Boolean))].slice(0, 5).join(', ')})</span>` : ''}${b.escorts.length ? ` ${T('· охрана: {0}', b.escorts.map((e) => esc((B.mobs[e.mob] || {}).name || e.mob)).join(', '))}` : ''}</div>`).join('')}</div>
       ${mob.gear.length ? `<div class="row small" style="margin-top:6px">${mob.gear.slice(0, 8).map((g) => iconImg(item(g), 'icon sm')).join('')}</div>` : ''}
     </div></div>`).join('')}</div>`;
 }
@@ -2533,14 +2537,14 @@ function viewAmmo() {
     return v(b) - v(a);
   });
   return `<div class="tabs">${cals.map((c) => `<button data-act="ammoCal" data-v="${c}" class="${c === ui.ammo.caliber ? 'on' : ''}">${esc(CALIBERS[c] || c.replace('Caliber', ''))}</button>`).join('')}</div>
-  <table class="tbl"><thead><tr><th>${T('Патрон')}</th><th data-act="ammoSort" data-v="dmg">${T('Урон ▾')}</th><th data-act="ammoSort" data-v="pen">${T('Пробитие ▾')}</th><th>${T('Урон броне')}</th><th>${T('Фрагм.')}</th><th>${T('Скорость')}</th><th title="${T('Приблизительная эффективность против класса брони 1–6')}">${T('Класс брони 1-6')}</th><th data-act="ammoSort" data-v="price">${T('Цена ▾')}</th></tr></thead>
+  <div class="tbl-x"><table class="tbl"><thead><tr><th>${T('Патрон')}</th><th data-act="ammoSort" data-v="dmg">${T('Урон ▾')}</th><th data-act="ammoSort" data-v="pen">${T('Пробитие ▾')}</th><th>${T('Урон броне')}</th><th>${T('Фрагм.')}</th><th>${T('Скорость')}</th><th title="${T('Приблизительная эффективность против класса брони 1–6')}">${T('Класс брони 1-6')}</th><th data-act="ammoSort" data-v="price">${T('Цена ▾')}</th></tr></thead>
   <tbody>${list.map((a) => { const p = a.ammo; return `<tr data-act="ammoItem" data-id="${a.id}">
     <td><div class="row">${iconImg(a, 'icon sm')}<span>${esc(a.s)}</span>${p.tracer ? `<span class="tag">${T('трассер')}</span>` : ''}</div></td>
     <td>${p.damage}${p.projectileCount > 1 ? '×' + p.projectileCount : ''}</td>
     <td><span class="pen ac${Math.min(6, Math.floor(p.penetrationPower / 10))}">${p.penetrationPower}</span></td>
     <td>${p.armorDamage}%</td><td>${Math.round((p.fragmentationChance || 0) * 100)}%</td><td>${p.initialSpeed || ''}</td>
     <td>${[1, 2, 3, 4, 5, 6].map((c) => `<span class="ac ac${armorRating(p.penetrationPower, c)}">${armorRating(p.penetrationPower, c)}</span>`).join('')}</td>
-    <td class="price">${rub(ammoPrice(a))}</td></tr>`; }).join('')}</tbody></table>
+    <td class="price">${rub(ammoPrice(a))}</td></tr>`; }).join('')}</tbody></table></div>
   <div class="muted small" style="margin-top:8px">${T('Оценка 0–6 против класса брони приблизительная: 6 — пробивает почти сразу, 0 — почти не пробивает.')}</div>`;
 }
 function ammoPrice(a) {
@@ -2853,13 +2857,16 @@ document.addEventListener('click', (e) => {
     rescanLogs: () => { toast(T('Читаю логи игры…')); api('/api/action', { type: 'rescanLogs' }).then((r) => toast(r.applied ? T('Записей о квестах в логах: {0}', r.applied) : T('В логах нет записей о квестах'), 'history', 3500)).catch((e) => toast(e.message, 'circle-alert', 3500)); },
     qToggle: () => { ui.quests.open[id] = !ui.quests.open[id]; render(); },
     qSet: () => setProgress([{ section: 'tasks', key: id, value: v || null }]),
+    // показываем то, что ещё не сделано; если цели на разных картах — сначала на той, что открыта
     qMap: () => {
-      const t = B.tasks[id];
-      const o = t.objectives.find((x) => (x.zones || []).length || (x.possibleLocations || []).length);
-      const m = o && ((o.zones && o.zones[0] && o.zones[0].map) || (o.possibleLocations && o.possibleLocations[0].map));
+      const t = B.tasks[id], open = t.objectives.filter((o) => !objComplete(o)), here = mapGroup(ui.map.mapId);
+      const pts = (list, ids) => list.flatMap((o) => objPoints(o, ids));
+      const x = pts(open, here)[0] || pts(open, allMapIds())[0] || pts(t.objectives, allMapIds())[0];
       if (taskStatus(id) !== 'active') toast(T('На карте показываются цели только активных квестов — отметьте «Взял»'));
-      if (m) { ui.map.mapId = m; ui.map.floor = null; location.hash = 'map'; }
+      else if (isDeferred(id)) toast(T('Квест отложен, поэтому его целей на карте нет. Нажмите «Вернуть»'));
+      if (x) goPoint(x);
     },
+    oMap: () => { const x = objPoints(findObj(id), mapGroup(ui.map.mapId))[0]; if (x) { if (PHONE()) setSide(false); goPoint(x); } },
     oCheck: () => setProgress([{ section: 'objectives', key: id, value: el.checked ? true : null }]),
     oInc: () => { const o = findObj(id); setProgress([{ section: 'objectives', key: id, value: Math.min(o.count || 1, objDone(o) + 1) }]); },
     oDec: () => { const o = findObj(id); setProgress([{ section: 'objectives', key: id, value: Math.max(0, objDone(o) - 1) || null }]); },
@@ -2873,7 +2880,11 @@ document.addEventListener('click', (e) => {
     ammoCal: () => { ui.ammo.caliber = v; render(); },
     ammoSort: () => { ui.ammo.sort = v; render(); },
     ammoItem: () => { ui.items.sel = id; ui.items.q = B.items[id].s; location.hash = 'items'; },
-    mapStyle: () => setSettings({ mapStyle: S.settings.mapStyle === 'sat' ? 'svg' : 'sat' }).then(render),
+    mapStyle: () => {
+      const next = mapStyle() === 'sat' ? 'svg' : 'sat';
+      if (!S.remote) return setSettings({ mapStyle: next }).then(render);
+      localStorage.setItem('rb_style', next); render();
+    },
     centre: () => { MapView.centre(); renderFollowBtn(); },
     zoomIn: () => MapView.zoom(1), zoomOut: () => MapView.zoom(-1),
     mapGo: () => MapView.goto(Number(el.dataset.i)),
@@ -2972,7 +2983,7 @@ document.addEventListener('click', (e) => {
       S.status = await api('/api/state').then((x) => x.status).catch(() => S.status);
       render(); toast(T('Папка снова ищется автоматически'), 'check', 1800);
     },
-    refresh: async () => { toast(T('Обновляю данные…')); await api('/api/refresh', {}); },
+    refresh: async () => { toast(T('Обновляю данные…')); try { await api('/api/refresh', {}, 120000); } catch (e) { toast(T('Не удалось обновить данные: {0}', e.message), 'wifi-off', 3500); } },
     resetProgress: () => {
       if (el.dataset.confirm !== '1') { el.dataset.confirm = '1'; el.textContent = T('Точно сбросить? Нажмите ещё раз'); return; }
       api('/api/progress', { reset: true }).then((r) => { S.progress = r.progress; onProgress(); toast(T('Прогресс сброшен')); });
@@ -2986,6 +2997,13 @@ document.addEventListener('click', (e) => {
   if (act.startsWith('bd') && builderAct(act, el)) e.preventDefault();
   if (/^p[lv][A-Z]/.test(act) && Places.act(act, el)) e.preventDefault();
 });
+// Открыть карту на точке цели. Дневную карту на ночную не меняем: места там те же.
+function goPoint(x) {
+  const same = mapGroup(ui.map.mapId).includes(x.map);
+  ui.map.focus = { mapId: x.map, p: x.p, layer: 'quests' };
+  if (!same) { ui.map.mapId = x.map; ui.map.floor = null; }
+  if (view === 'map') render(); else location.hash = 'map';
+}
 function findObj(id) { for (const t of Object.values(B.tasks)) for (const o of t.objectives) if (o.id === id) return o; return { id, count: 1 }; }
 
 document.addEventListener('input', (e) => {
@@ -3104,6 +3122,7 @@ const Link = (() => {
     applyTheme();
     const same = (k) => JSON.stringify(old[k]) === JSON.stringify(S[k]);
     const modeChanged = old.settings.gameMode !== S.settings.gameMode;
+    const was = B;
     if (modeChanged || (S.dataRev && B.updated && S.dataRev !== B.updated)) {
       try { B = await api('/api/bundle?mode=' + (S.settings.gameMode || 'regular'), null, 60000); } catch { /* останутся прежние данные */ }
     } else if (['progress', 'raid', 'settings', 'squad', 'status'].every(same)) { renderTop(); return; }
@@ -3111,6 +3130,7 @@ const Link = (() => {
     const moved = S.raid.mapId && S.raid.mapId !== old.raid.mapId;
     if (view === 'map' && moved) { ui.map.mapId = S.raid.mapId; ui.map.floor = null; }
     if (view === 'map' && MapView.alive() && !moved && !modeChanged) {
+      if (B !== was) MapView.rebuild();
       renderTop(); onProgress(); MapView.drawSquad(); MapView.drawPlayer(!same('raid'));
     } else if (!sqTyping()) rerenderKeepFocus();
   }
@@ -3176,7 +3196,16 @@ const EVENTS = {
     else if (view === 'settings' && !(document.activeElement && document.activeElement.matches('input, select'))) render();
     else renderTop();
   },
-  settings: (d) => { Object.assign(S.settings, d.settings); if (!langCheck()) applyTheme(); },
+  settings: (d) => {
+    const was = JSON.stringify(S.settings);
+    Object.assign(S.settings, d.settings);
+    if (langCheck()) return;
+    applyTheme();
+    // поменяли на другом устройстве: уровень, сторона и вид карты должны примениться и здесь
+    if (QUICK || Date.now() - ownSettings < 3000 || was === JSON.stringify(S.settings)) return;
+    buildNeed();
+    if (!(document.activeElement && document.activeElement.matches('input, select, textarea'))) render();
+  },
   mode: async () => {
     S = await api('/api/state'); applyTheme();
     await loadBundle(); buildNeed(); render();
@@ -3191,7 +3220,8 @@ const EVENTS = {
     try {
       B = await api('/api/bundle?mode=' + (S.settings.gameMode || 'regular'));
       buildNeed();
-      if (view !== 'map' && !QUICK) render();
+      if (QUICK) return;
+      if (view === 'map' && MapView.alive()) MapView.rebuild(); else if (!sqTyping()) rerenderKeepFocus();
     } catch { /* попробуем в следующий раз */ }
   },
   squad: (q) => {

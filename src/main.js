@@ -341,7 +341,7 @@ const ctx = {
       const { emptyProgress } = require('./store');
       // после сброса старые логи (например, прошлого вайпа) не должны вернуть квесты обратно
       const now = new Date(Date.now() - new Date().getTimezoneOffset() * 60e3).toISOString().slice(0, 23).replace('T', ' ');
-      store.progress[store.mode()] = { ...emptyProgress(), logCursor: now, logSince: now };
+      store.progress[mode] = { ...emptyProgress(), logCursor: now, logSince: now };
     }
     store.save();
     broadcast('progress', { progress: store.current() });
@@ -372,8 +372,8 @@ const ctx = {
   },
   refresh: async () => {
     const mode = store.mode();
-    loading[mode] = data.load(mode, { force: true }).then((r) => r.bundle);
-    await loading[mode];
+    const { bundle } = await data.load(mode, { force: true }); // не вышло — программа остаётся на прежних данных
+    loading[mode] = Promise.resolve(bundle);
     broadcast('mode', { mode, refreshed: true });
   },
   priceHistory: (id) => data.priceHistory(store.mode(), id),
@@ -398,6 +398,7 @@ const ctx = {
         const res = await fetch(src);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const buf = Buffer.from(await res.arrayBuffer());
+        if (!/<svg[\s>]/i.test(buf.toString('utf8', 0, 4096))) throw new Error(T('пустой ответ')); // страница ошибки вместо схемы
         fs.writeFileSync(file, buf);
         return buf;
       } catch (err) {

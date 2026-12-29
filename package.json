@@ -1,7 +1,7 @@
 {
   "name": "raid-buddy",
   "productName": "Raid Buddy",
-  "version": "1.8.7",
+  "version": "1.8.8",
   "description": "Бесплатный помощник для Escape from Tarkov: карта с позицией, квесты, цены, хайдаут, Каппа",
   "main": "src/main.js",
   "author": "MrBurger228",
@@ -9,6 +9,7 @@
   "scripts": {
     "start": "electron .",
     "check": "node test/selftest.js",
+    "smoke": "electron test/smoke.js",
     "dist": "electron-builder --win --x64 --publish never"
   },
   "dependencies": {

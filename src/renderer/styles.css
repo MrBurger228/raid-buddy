@@ -167,7 +167,7 @@ kbd { font-family: var(--font-head); font-size: 12px; background: var(--panel3);
 .task.st-active { border-left: 3px solid var(--accent); }
 .task.st-locked .head .name { color: var(--muted); }
 .obj { display: flex; gap: 10px; align-items: flex-start; padding: 5px 0; }
-.obj .oi { color: var(--accent); margin-top: 1px; }
+.obj .oi { color: var(--accent); margin: 1px 6px 0 0; display: inline-block; vertical-align: top; }
 .obj.done .txt { text-decoration: line-through; color: var(--muted); }
 .counter { display: inline-flex; align-items: center; gap: 2px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 7px; padding: 2px; }
 .counter button { padding: 1px 7px; border: 0; background: transparent; }
@@ -1055,3 +1055,16 @@ button.on[data-act=poolDel] { background: var(--accent-soft); border-color: colo
 /* Длинные слова в заголовках (немецкий, казахский) переносятся, а не вылезают из карточки */
 h1, h2, h3 { overflow-wrap: anywhere; hyphens: auto; }
 label.row:has(> input[type="checkbox"]) { flex-wrap: nowrap; } label.row > input[type="checkbox"] { flex: none; }
+
+/* Широкие таблицы прокручиваются сами, а не двигают весь экран */
+.tbl-x { overflow-x: auto; }
+.grid > * { min-width: 0; }
+/* Телефон: название на всю ширину строки, цена и кнопки под ним */
+@media (max-width: 760px) {
+  .li-wide { flex-wrap: wrap; row-gap: 8px; }
+  .li-wide > .grow { flex: 1 1 calc(100% - 70px); }
+  .li-wide > .icon { align-self: flex-start; }
+  .li-wide > .grow + * { margin-right: auto; text-align: left !important; }
+  .tier-l { justify-content: flex-start; padding-top: 14px; }
+  .tbl-x .tbl td:first-child .row { flex-wrap: nowrap; }
+}

@@ -1101,5 +1101,11 @@
  "На вики помечено как материал игры © Battlestate Games": "Im Wiki als Spielmaterial gekennzeichnet © Battlestate Games",
  "Лицензия на вики не указана, снимок игры © Battlestate Games": "Im Wiki ist keine Lizenz angegeben, Spielbild © Battlestate Games",
  "нет связи с компьютером": "keine Verbindung zum Computer",
- "ключ сменили": "Schlüssel wurde geändert"
+ "ключ сменили": "Schlüssel wurde geändert",
+ "пустой ответ": "leere Antwort",
+ "tarkov.dev отдал неполные данные ({0}), оставляю прежние": "tarkov.dev hat unvollständige Daten geliefert ({0}), die bisherigen bleiben",
+ "Не удалось сохранить кэш: {0}": "Cache konnte nicht gespeichert werden: {0}",
+ "· места на карте нет": "· kein Ort auf der Karte",
+ "Квест отложен, поэтому его целей на карте нет. Нажмите «Вернуть»": "Diese Quest ist zurückgestellt, daher fehlen ihre Ziele auf der Karte. Drücken Sie „Zurückholen“",
+ "Это место": "Dieser Ort"
 }

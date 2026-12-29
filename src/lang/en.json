@@ -1101,5 +1101,11 @@
  "На вики помечено как материал игры © Battlestate Games": "Marked on the wiki as game material © Battlestate Games",
  "Лицензия на вики не указана, снимок игры © Battlestate Games": "The wiki does not state a license, game image © Battlestate Games",
  "нет связи с компьютером": "no connection to the computer",
- "ключ сменили": "the key was changed"
+ "ключ сменили": "the key was changed",
+ "пустой ответ": "empty response",
+ "tarkov.dev отдал неполные данные ({0}), оставляю прежние": "tarkov.dev returned incomplete data ({0}), keeping the previous copy",
+ "Не удалось сохранить кэш: {0}": "Could not save the cache: {0}",
+ "· места на карте нет": "· no spot on the map",
+ "Квест отложен, поэтому его целей на карте нет. Нажмите «Вернуть»": "This quest is on hold, so its objectives are not on the map. Press “Restore”",
+ "Это место": "This spot"
 }
