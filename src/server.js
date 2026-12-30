@@ -168,8 +168,11 @@ function createHandler(ctx, { requireToken }) {
       }
       if (p === '/api/progress' && req.method === 'POST') {
         const body = await readBody(req);
+        // с телефона приходят только отметки: сбросить или заменить весь прогресс можно лишь на компьютере
+        if (requireToken) for (const k of ['reset', 'restore', 'undo']) delete body[k];
         return send(req, res, 200, ctx.patchProgress(body));
       }
+      if (p === '/api/backup' && !requireToken) return send(req, res, 200, ctx.backup());
       if (p === '/api/settings' && req.method === 'POST') {
         if (requireToken) return send(req, res, 403, { error: T('настройки меняются только на компьютере') });
         const body = await readBody(req);

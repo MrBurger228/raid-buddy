@@ -4,7 +4,7 @@ const path = require('path');
 const { createHandler, listen } = require('../src/server');
 const { DataManager } = require('../src/data');
 const { useLang } = require('../src/lang');
-const { DEFAULT_SETTINGS, emptyProgress, applyOps } = require('../src/store');
+const { DEFAULT_SETTINGS, Store, emptyProgress, applyOps } = require('../src/store');
 const { createTiles } = require('../src/tiles');
 const { createPhotos } = require('../src/places');
 const fx = require('./fixture');
@@ -21,7 +21,10 @@ function loadReal() {
   loading = real.build('regular', {}).then((r) => { bundle = JSON.parse(r.json); bundle.mode = 'regular'; builderJson = r.builderJson; console.log('настоящие данные загружены'); });
 }
 loadReal();
-const progress = emptyProgress();
+// хранилище настоящее, но в своей временной папке: сброс, копия в файл и отмена работают как в программе
+const store = new Store(require('fs').mkdtempSync(path.join(require('os').tmpdir(), 'rb-dev-')));
+store.progress.regular = emptyProgress();
+let progress = store.current();
 progress.tasks['597a0f5686f774273b74f676'] = 'active';
 progress.tasks['5b4795fb86f7745876267770'] = 'active';
 // отряд из двух друзей на Таможне
@@ -58,8 +61,15 @@ const ctx = {
     return { ok: true, squad };
   },
   version: process.env.VERSION || 'dev',
-  state: ({ remote } = {}) => ({ squad, settings, progress, raid, status: devStatus(), logs: ['тест'], version: process.env.VERSION || 'dev', remote: remote || !!process.env.REMOTE }),
-  patchProgress: (b) => { applyOps(progress, b.ops); broadcast('progress', { progress }); return { ok: true, progress }; },
+  state: ({ remote } = {}) => ({ squad, settings, progress, raid, status: devStatus(), logs: ['тест'], version: process.env.VERSION || 'dev', undo: store.undoInfo(), remote: remote || !!process.env.REMOTE }),
+  patchProgress: (b) => {
+    if (b.restore && !store.restore(b.restore)) throw new Error('Это не копия прогресса Raid Buddy');
+    if (b.undo) store.undoLast();
+    if (b.reset) { store.keepUndo('regular'); store.progress.regular = emptyProgress(); }
+    progress = store.current(); applyOps(progress, b.ops); broadcast('progress', { progress });
+    return { ok: true, progress, undo: store.undoInfo() };
+  },
+  backup: () => store.backup('dev'),
   // PHOTOS=папка — архивы фото с диска вместо GitHub (см. tools/photo-packs.js)
   photo: createPhotos(process.env.PHOTOS_DIR || path.join(require('os').tmpdir(), 'rb-devcache', 'photos'), process.env.PHOTOS ? { get: async (u) => new Response((async function* () { for await (const x of require('fs').createReadStream(path.join(process.env.PHOTOS, path.basename(u)))) { yield x; await new Promise((r) => setTimeout(r, 8)); } })()) } : {}),
   tile: createTiles(path.join(require('os').tmpdir(), 'rb-devcache', 'tiles')),

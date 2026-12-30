@@ -346,7 +346,8 @@ function buildBundle({ items, tasks, maps, hideout, traders, mapsCfg }) {
   // Имени выхода может не быть в переводе карт, но оно есть в задании, где этот выход назван
   const exitNames = {};
   for (const t of Object.values(tasks.tasks)) for (const o of t.objectives || []) if (o.exit && o.exitName !== o.exit) exitNames[o.exit] = o.exitName;
-  const rawName = (n) => /_/.test(n || ''); // «Inside_t4» — внутреннее имя, игроку оно ничего не говорит
+  // «Inside_t4», «2ScavPort29», «GateTowerLeft» — внутренние имена, игроку они ничего не говорят
+  const rawName = (n) => /_/.test(n || '') || /^(?=.*([a-z][A-Z]|\d))[A-Za-z0-9]+$/.test(n || '');
 
   const questItems = {};
   for (const q of Object.values(tasks.questItems || {})) {

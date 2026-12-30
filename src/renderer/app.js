@@ -12,10 +12,10 @@ let NEED = null;       // индекс «что для чего нужно»
 let view = 'overview';
 const ui = {
   quests: { status: 'active', trader: '', map: '', kappa: false, q: '', open: {}, undo: {} },
-  items: { q: '', sel: null, tab: 'search' },
+  items: { q: '', sel: null, tab: 'search', detail: false, scroll: 0 },
   keys: { tab: 'need', q: '' },
   tiers: { cat: 'all' },
-  needed: { scope: 'all', fir: false, q: '', hideDone: true },
+  needed: { scope: 'all', fir: false, q: '', hideDone: true, open: {} },
   ammo: { caliber: '', sort: 'pen' },
   overview: { map: null },
   map: { mapId: null, layers: null, floor: null, side: window.innerWidth > 760 && window.innerHeight > 520, tab: 'loot', follow: true, focus: null, q: '', views: {} },
@@ -1049,6 +1049,9 @@ const MapView = (() => {
     setFloor(floorNow());
     finderRefresh();
     Places.reset(id);
+    // «На карте»: сразу открываем окошко точки, там описание и фото
+    const hit = f && markersMeta.find((x) => x.g === f.layer && x.m.getPopup && x.m.getPopup() && LootFinder.dist(x.p, f.p) < 0.5);
+    if (hit) setTimeout(() => { if (map && map.hasLayer(hit.m)) hit.m.openPopup(); }, 350);
   }
 
   // ---- опасные зоны ----
@@ -1509,17 +1512,29 @@ const PAGES = {
   sources: ['book-open', T('Источники'), T('Откуда взяты карты, фото и точки, кто их сделал, что подтверждено и чего пока не хватает.')],
   settings: ['settings', T('Настройки'), T('Папки игры, горячие клавиши, телефон и обновления.')],
 };
-const pageHead = (k) => { const p = PAGES[k]; return p ? `<div class="page-head"><div class="hicon">${ic(p[0], 'lg')}</div><div><h1>${p[1]}</h1><p>${p[2]}</p></div></div>` : ''; };
-function renderNav() {
-  const act = B ? Object.values(B.tasks).filter((t) => taskStatus(t.id) === 'active').length : 0;
-  $('#nav').innerHTML = `<div class="logo"><img src="/static/icon.png" alt=""><div><b>RAID BUDDY</b><small>${T('помощник для Таркова')}</small></div></div>` +
-    NAV.map(([k, ico, name, sect]) => `${sect !== undefined ? (sect ? `<div class="sect">${sect}</div>` : '<div class="sect"></div>') : ''}<a href="#${k}" class="${view === k ? 'active' : ''}">${ic(ico)}<span>${name}</span>${k === 'quests' && act ? `<span class="badge">${act}</span>` : ''}${k === 'squad' && S.squad && S.squad.active ? `<span class="badge">${S.squad.members.length + 1}</span>` : ''}</a>`).join('') +
-    `<div class="nav-foot">${T('{0}данные tarkov.dev', S.version ? 'v' + esc(S.version) + ' · ' : '')}</div>`;
-  const nav = $('#nav'), a = nav.querySelector('a.active');
-  if (a && nav.scrollWidth > nav.clientWidth + 4) { // телефон: меню прокручивается вбок
-    const target = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
-    nav.scrollLeft = Math.max(0, Math.min(target, nav.scrollWidth - nav.clientWidth));
+const pageHead = (k) => { const p = PAGES[k]; return p ? `<div class="page-head"><div class="hicon">${ic(p[0], 'lg')}</div><div><h1>${p[1]}</h1><p data-act="headMore">${p[2]}</p></div></div>` : ''; };
+// Телефон: внизу четыре главных раздела, остальные под кнопкой «Ещё». Полоса из 17 значков листалась вбок, и нужный приходилось искать.
+const NAV_MAIN = ['overview', 'map', 'quests', 'items'];
+const navBadge = (k, act) => (k === 'quests' && act ? `<span class="badge">${act}</span>` : k === 'squad' && S.squad && S.squad.active ? `<span class="badge">${S.squad.members.length + 1}</span>` : '');
+const activeCount = () => (B ? Object.values(B.tasks).filter((t) => taskStatus(t.id) === 'active').length : 0);
+function navSheet(open) {
+  let box = $('#navSheet');
+  if (!open) { if (box) box.remove(); return; }
+  if (!box) { box = document.createElement('div'); box.id = 'navSheet'; document.body.appendChild(box); history.pushState({ nav: 1 }, ''); }
+  const act = activeCount();
+  const groups = [];
+  for (const [k, ico, name, sect] of NAV) {
+    if (sect !== undefined) groups.push([sect || T('Программа'), []]);
+    groups[groups.length - 1][1].push(`<button data-act="navGo" data-v="${k}" class="${view === k ? 'on' : ''}">${ic(ico)}<span>${name}</span>${navBadge(k, act)}</button>`);
   }
+  box.innerHTML = `<div class="ns-back" data-act="navClose"></div><div class="ns" role="dialog" aria-label="${T('Все разделы')}"><div class="ns-grip" data-act="navClose"><span></span></div>${groups.map(([t, l]) => `<div class="legend-sect">${t}</div><div class="ns-grid">${l.join('')}</div>`).join('')}</div>`;
+}
+function renderNav() {
+  const act = activeCount();
+  $('#nav').innerHTML = `<div class="logo"><img src="/static/icon.png" alt=""><div><b>RAID BUDDY</b><small>${T('помощник для Таркова')}</small></div></div>` +
+    NAV.map(([k, ico, name, sect]) => `${sect !== undefined ? (sect ? `<div class="sect">${sect}</div>` : '<div class="sect"></div>') : ''}<a href="#${k}" class="${view === k ? 'active' : ''}${NAV_MAIN.includes(k) ? ' main' : ''}">${ic(ico)}<span>${name}</span>${navBadge(k, act)}</a>`).join('') +
+    `<button class="nav-more ${NAV_MAIN.includes(view) ? '' : 'active'}" data-act="navMore">${ic('menu')}<span>${T('Ещё')}</span></button>` +
+    `<div class="nav-foot">${T('{0}данные tarkov.dev', S.version ? 'v' + esc(S.version) + ' · ' : '')}</div>`;
 }
 
 function raidTimer() {
@@ -1646,7 +1661,10 @@ function raidPlan(ids) {
 
 function viewOverview() {
   const ranks = mapRanking();
-  const sel = ui.overview.map ? ranks.find((r) => r.map.id === ui.overview.map) : ranks[0];
+  // в рейде нужен план той карты, где вы сейчас, а не той, где больше задач
+  const nowId = S.raid.phase === 'raid' || S.raid.phase === 'loading' ? S.raid.mapId : null;
+  const now = nowId && ranks.find((r) => r.ids.includes(nowId));
+  const sel = (ui.overview.map && ranks.find((r) => r.map.id === ui.overview.map)) || now || ranks[0];
   const kappaTasks = Object.values(B.tasks).filter((t) => t.kappa && factionOk(t));
   const kappaDone = kappaTasks.filter((t) => taskStatus(t.id) === 'done').length;
   const col = B.tasks[B.collectorTask];
@@ -1657,7 +1675,7 @@ function viewOverview() {
   if (sel) {
     const p = raidPlan(sel.ids);
     const m = sel.map;
-    plan = `<div class="card"><div class="row"><h2 class="grow">${T('План рейда: {0}', esc(m.name))}</h2>
+    plan = `<div class="card"><div class="row"><h2 class="grow">${T('План рейда: {0}', esc(m.name))}</h2>${sel === now ? `<span class="tag here">${T('вы здесь')}</span>` : ''}
       <button data-act="openMap" data-id="${m.id}">${T('Открыть карту')}</button></div>
       <div class="muted small" style="margin-bottom:10px">${T('Рейд {0} мин · игроков {1} {2}', m.duration, esc(m.players || '?'), m.bosses.length ? `${T('· боссы:')} ` + m.bosses.filter((b) => b.chance > 0).map((b) => `${esc((B.mobs[b.mob] || {}).name || b.mob)} ${Math.round(b.chance * 100)}%`).join(', ') : '')}</div>
       ${p.tasks.length ? '' : `<div class="hint neutral">${ic('info')}<div>${T('Активных задач на этой карте нет. Возьмите квесты у торговцев в игре — они появятся здесь сами. Или отметьте их вручную во вкладке «Квесты».')}</div></div>`}
@@ -1687,7 +1705,7 @@ function viewOverview() {
       <div class="muted small" style="margin-top:6px">${T('Предметов «Коллекционера»: {0} / {1}', colGot, colItems)}</div>
       <div class="row" style="margin-top:8px"><a class="btn-link" href="#kappa">${T('Открыть')} ${ic('chevron-right', 'sm')}</a></div></div>
   </div>`;
-  return top + `<div class="grid cols2">
+  return `<div class="ov">${top}<div class="grid cols2">
     <div class="grid" style="align-content:start">
       ${questCard()}
       <div class="card">
@@ -1696,20 +1714,18 @@ function viewOverview() {
           <div><span class="dot ${st.logsFound ? 'good' : 'bad'}"></span> ${T('Логи игры: {0}', st.logsFound ? esc(st.logsPath) : T('не найдены (укажите папку в настройках, если игра уже установлена)'))}</div>
           <div><span class="dot ${st.shotsFound ? 'good' : 'warn'}"></span> ${T('Папка скриншотов: {0}{1}', esc(st.screenshotsPath || ''), st.shotsFound ? '' : st.shotsCustom ? ` ${T('(такой папки нет)')}` : ` ${T('(игра создаст её после первого скриншота)')}`)}
             ${S.remote ? '' : `<button class="small ghost inline-btn" data-act="pick" data-v="screenshotsPath">${ic('folder-open', 'sm')} ${st.shotsFound ? T('Изменить') : T('Указать папку')}</button>`}</div>
-          <div>${T('Каппа-квестов выполнено: <b>{0}/{1}</b> · Предметов «Коллекционера»: <b>{2}/{3}</b>', kappaDone, kappaTasks.length, colGot, colItems)}</div>
         </div>
-        <div class="bar" style="margin-top:8px" title="${T('Прогресс квестов Каппы')}"><div style="width:${kappaTasks.length ? (kappaDone / kappaTasks.length * 100) : 0}%"></div></div>
       </div>
       <div class="card"><h3>${T('Куда идти: карты по числу ваших задач')}</h3>
         <div class="list">${ranks.map((r, i) => `<div class="map-rank ${sel && r.map.id === sel.map.id ? 'sel' : ''}" data-act="pickPlan" data-id="${r.map.id}">
-          <div class="num">${r.tasks}</div><div class="grow"><b>${esc(r.map.name)}</b><div class="muted small">${r.tasks} ${plural(r.tasks, 'квест', 'квеста', 'квестов')}, ${r.objs} ${plural(r.objs, 'цель', 'цели', 'целей')}</div></div>${i === 0 && r.tasks ? `<span class="tag kappa">${T('лучший выбор')}</span>` : ''}</div>`).join('')}</div>
+          <div class="num">${r.tasks}</div><div class="grow"><b>${esc(r.map.name)}</b><div class="muted small">${r.tasks} ${plural(r.tasks, 'квест', 'квеста', 'квестов')}, ${r.objs} ${plural(r.objs, 'цель', 'цели', 'целей')}</div></div>${r === now ? `<span class="tag here">${T('вы здесь')}</span>` : i === 0 && r.tasks ? `<span class="tag kappa">${T('лучший выбор')}</span>` : ''}</div>`).join('')}</div>
       </div>
       <div class="hint">${ic('lightbulb')}<div>
         ${T('<b>Как увидеть себя на карте.</b> В рейде нажмите клавишу скриншота (по умолчанию <b>PrtScn</b>). Игра сама пишет координаты в имя файла, а Raid Buddy сразу ставит вашу точку и направление взгляда на карту и выбирает этаж.\n        Чтобы окно быстрого поиска (<b>{0}</b>) было поверх игры, включите в игре режим экрана <b>«Без рамки»</b>.\n        Квесты подхватываются из логов игры, когда вы берёте или сдаёте их у торговца.', esc(keyName(S.settings.hotkeySearch)))}
       </div></div>
     </div>
-    <div>${plan}</div>
-  </div>`;
+    <div class="ov-plan">${plan}</div>
+  </div></div>`;
 }
 
 // ---------- Карта ----------
@@ -1739,7 +1755,7 @@ function viewMap() {
     </div>
     <div class="floors" id="floors"></div>
     <div class="zoombox"><button data-act="nearExit" class="zb-exit" title="${T('Ближайший выход')}">${ic('door-open')}</button><button data-act="centre" id="followBtn2" class="only-m ${ui.map.follow ? 'on' : ''}" title="${T('Где я: держать карту на вашей позиции')}">${ic('locate-fixed')}</button><button data-act="zoomIn" title="${T('Приблизить')}">${ic('plus')}</button><button data-act="zoomOut" title="${T('Отдалить')}">${ic('minus')}</button></div>
-    <div class="map-empty ${NET && NET.down ? 'hidden' : ''}" id="mapEmpty">${ic('camera')}<div>${T('<b>Где я?</b> В рейде нажмите <kbd>PrtScn</kbd> — через секунду здесь появится ваша точка и направление взгляда{0}.', S.remote ? '' : T(', а на телефоне — то же самое'))}</div></div>
+    <div class="map-empty ${(NET && NET.down) || localStorage.getItem('rb_nohint') ? 'hidden' : ''}" id="mapEmpty">${ic('camera')}<div>${T('<b>Где я?</b> В рейде нажмите <kbd>PrtScn</kbd> — через секунду здесь появится ваша точка и направление взгляда{0}.', S.remote ? '' : T(', а на телефоне — то же самое'))}</div><button class="icon-btn ghost" data-act="hintHide" title="${T('Больше не показывать')}">${ic('x', 'sm')}</button></div>
     <div class="route-bar hidden" id="routeBar"></div>
     <div class="near-bar" id="nearBar"></div>
     <div class="mapside" id="mapside">
@@ -1992,7 +2008,7 @@ function viewSquad() {
     </div>
     <div class="muted small">${T('Своего сервера у Raid Buddy нет: сообщения идут через бесплатные публичные серверы-посредники, но зашифрованы кодом отряда — без кода их никто не прочитает. Передаётся только имя, карта, позиция по скриншоту, уровень и список взятых квестов.')}</div></div>`;
   if (!q.active) {
-    if (S.remote) return `<div class="card">${ic('users')} ${T('Создать отряд или войти в него можно в приложении на компьютере. Когда вы в отряде, друзья будут видны и здесь, на карте телефона.')}</div>${how}`;
+    if (S.remote) return `<div class="card" style="margin-bottom:14px">${ic('users')} ${T('Создать отряд или войти в него можно в приложении на компьютере. Когда вы в отряде, друзья будут видны и здесь, на карте телефона.')}</div>${how}`;
     return `<div class="grid cols2">
       <div class="card"><h3 class="card-title">${ic('user-plus')} ${T('Создать отряд')}</h3>
         <p class="muted small" style="margin-top:0">${T('Получите код и отправьте его друзьям.')}</p>
@@ -2062,7 +2078,7 @@ function viewQuests() {
     && (!f.trader || t.trader === f.trader) && (!f.kappa || t.kappa)
     && (!f.map || t.objectives.some((o) => objOnMaps(o, t, mapGroup(f.map))))
     && (!q || t.name.toLowerCase().includes(q) || t.objectives.some((o) => (o.description || '').toLowerCase().includes(q))));
-  list.sort((a, b) => a.t.lvl - b.t.lvl || a.t.name.localeCompare(b.t.name));
+  list.sort((a, b) => (b.st === 'active' && taskReady(b.t)) - (a.st === 'active' && taskReady(a.t)) || a.t.lvl - b.t.lvl || a.t.name.localeCompare(b.t.name));
   const tabs = [['active', T('Активные')], ['available', T('Доступные')], ['locked', T('Закрытые')], ['deferred', T('Отложенные')], ['done', T('Выполненные')], ['all', T('Все')]];
   if (f.status === 'mark') return viewQuickMark();
   return `<div class="row" style="margin-bottom:12px">
@@ -2077,7 +2093,7 @@ function viewQuests() {
       <label class="row"><input type="checkbox" data-input="qKappa" ${f.kappa ? 'checked' : ''}> ${T('Только для Каппы')}</label>
       <span class="muted small">${T('Показано: {0}', list.length)}</span>
     </div>
-    <div class="list">${list.slice(0, 300).map(({ t, st }) => taskCard(t, st)).join('')}</div>`;
+    <div class="list">${list.slice(0, 300).map(({ t, st }) => taskCard(t, st)).join('') || `<div class="empty">${ic('scroll-text')}<div>${T('Здесь пусто.')}</div></div>`}</div>`;
 }
 // Квесты, взятые до установки Raid Buddy (или когда логи уже удалены), игра в логах не повторяет.
 // Здесь их отмечают одним касанием; всё, что нужно было сделать до них, засчитывается само.
@@ -2092,7 +2108,7 @@ function viewQuickMark() {
       <label class="search grow">${ic('search', 'sm')}<input data-input="qSearch" placeholder="${T('Название квеста…')}" value="${esc(f.q)}" style="width:100%"></label></div>
     <div class="hint neutral small" style="margin-bottom:12px">${ic('info', 'sm')}<div>${T('Откройте в игре «Персонаж → Задачи» и отметьте здесь то, что взято. Предыдущие квесты цепочки засчитаются сами. Новые квесты Raid Buddy отметит по логам.')}</div></div>
     <div class="qtraders"><button data-act="qmTrader" data-id="" class="${f.trader ? '' : 'on'}">${T('Все')}</button>${traders.map((t) => `<button data-act="qmTrader" data-id="${t.id}" class="${f.trader === t.id ? 'on' : ''}"><img src="${esc(t.img || '')}" alt="">${esc(t.name)}</button>`).join('')}</div>
-    <div class="qmark">${list.map(({ t, st }) => `<button class="qm ${st}" data-act="qmToggle" data-id="${t.id}"><span class="box">${st === 'active' ? ic('check', 'sm') : ''}</span><span class="grow"><b>${esc(t.name)}</b><small>${esc(trader(t.trader).name)}${t.lvl ? ` ${T('· ур.')} ` + t.lvl : ''}${t.map ? ' · ' + esc(mapName(t.map)) : ''}${st === 'locked' ? ` ${T('· ещё закрыт')}` : ''}</small></span></button>`).join('') || `<div class="muted">${T('Ничего не нашлось')}</div>`}</div>`;
+    <div class="qmark">${list.map(({ t, st }) => `<button class="qm ${st}" data-act="qmToggle" data-id="${t.id}"><span class="box">${st === 'active' ? ic('check', 'sm') : ''}</span><span class="grow"><b>${esc(t.name)}</b><small>${taskSub(t, t.map && mapName(t.map))}${st === 'locked' ? ` ${T('· ещё закрыт')}` : ''}</small></span></button>`).join('') || `<div class="muted">${T('Ничего не нашлось')}</div>`}</div>`;
 }
 // Что о квестах сказали логи игры, новое сверху.
 function logEvents() {
@@ -2107,20 +2123,32 @@ function questCard() {
     ${ev.length ? `<div class="legend-sect" style="margin-top:12px">${T('Из логов игры')}</div>${ev.map((e) => `<div class="small row" style="gap:6px">${ic(word[e.s][1], 'sm')}<span class="grow">${esc(B.tasks[e.id].name)} — ${word[e.s][0]}</span><span class="muted">${when(e.t)}</span></div>`).join('')}` : ''}
     ${S.remote || !st.logsFound ? '' : `<div class="row" style="margin-top:10px"><button class="small ghost" data-act="rescanLogs" title="${T('Прочитать все логи игры с начала. Статусы из логов заменят отмеченные вручную')}">${ic('history', 'sm')} ${T('Перечитать логи')}</button></div>`}</div>`;
 }
+// Квест сделан, осталось сдать его торговцу
+const mustDo = (t) => t.objectives.filter((o) => !o.optional);
+const taskReady = (t) => { const l = mustDo(t); return l.length > 0 && l.every(objComplete); };
+const lvlText = (t) => (t.lvl > 1 ? T('ур. {0}', t.lvl) : '');
+const taskSub = (t, ...more) => [trader(t.trader).name, lvlText(t), ...more].filter(Boolean).map(esc).join(' · ');
+// Что нужно от торговцев: уровень лояльности или репутация. Их уровни программа не знает, поэтому просто пишем условие.
+const SIGN = { '>=': '≥', '<=': '≤', '>': '>', '<': '<' };
+const traderNeeds = (t) => (t.traderReq || []).filter((r) => B.traders[r.trader]).map((r) => (r.requirementType === 'level'
+  ? T('{0} {1} уровня', esc(trader(r.trader).name), r.value) : T('{0}: репутация {1}', esc(trader(r.trader).name), esc((SIGN[r.compareMethod] || '') + ' ' + r.value))));
 function taskCard(t, st) {
   const open = ui.quests.open[t.id];
   const tr = trader(t.trader);
+  const must = mustDo(t), got = must.filter(objComplete).length, ready = st === 'active' && taskReady(t), needs = traderNeeds(t);
   const reqNames = t.req.map((r) => B.tasks[r.task] ? `${esc(B.tasks[r.task].name)}${(r.status || []).includes('complete') ? '' : ` ${T('(взят)')}`}` : '').filter(Boolean);
   return `<div class="task st-${st} ${open ? 'open' : ''}">
     <div class="head" data-act="qToggle" data-id="${t.id}">
       <img src="${esc(tr.img || '')}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
       <div class="grow"><div class="name"><b>${esc(t.name)}</b></div>
-        <div class="muted small">${T('{0} · ур. {1}{2} · {3}', esc(tr.name), t.lvl, t.map ? ' · ' + esc(mapName(t.map)) : '', STATUS_RU[st])}</div></div>
+        <div class="muted small">${taskSub(t, t.map && mapName(t.map), STATUS_RU[st])}</div></div>
+      ${ready ? `<span class="tag good-tag">${ic('check', 'sm')} ${T('можно сдать')}</span>` : st === 'active' && got ? `<span class="tag" title="${T('Сделано целей')}">${got}/${must.length}</span>` : ''}
       ${isDeferred(t.id) ? `<span class="tag">${ic('pause', 'sm')} ${T('отложен')}</span>` : ''}${t.kappa ? `<span class="tag kappa">${T('Каппа')}</span>` : ''}${t.lk ? `<span class="tag lk">${T('Смотритель')}</span>` : ''}${ic('chevron-right', 'chev')}
     </div>
     <div class="body">
       ${t.objectives.map((o) => objRow(o)).join('')}
       ${reqNames.length ? `<div class="muted small" style="margin-top:6px">${T('Нужно: {0}', reqNames.join(', '))}</div>` : ''}
+      ${needs.length && st !== 'done' ? `<div class="muted small" style="margin-top:6px">${T('Торговцы: {0}', needs.join(', '))}</div>` : ''}
       ${t.rewards.items.length ? `<div class="small" style="margin-top:6px">${T('Награда: {0}{1}', t.rewards.items.slice(0, 8).map((r) => `${esc(item(r.item).s)}${r.count > 1 ? ' ×' + r.count.toLocaleString(I18N.locale) : ''}`).join(', '), t.xp ? ` ${T('· {0} опыта', t.xp.toLocaleString(I18N.locale))}` : '')}</div>` : ''}
       <div class="row" style="margin-top:10px">
         ${st !== 'active' ? `<button class="small" data-act="qSet" data-id="${t.id}" data-v="active">${ic('plus', 'sm')} ${T('Взял')}</button>` : ''}
@@ -2170,14 +2198,14 @@ function needTags(id) {
 function itemRow(it, selId) {
   const slots = (it.w || 1) * (it.h || 1);
   const val = bestValue(it);
-  return `<div class="li click ${selId === it.id ? 'sel' : ''}" data-act="itemSel" data-id="${it.id}">
+  return `<div class="li click item-row ${selId === it.id ? 'sel' : ''}" data-act="itemSel" data-id="${it.id}">
     ${iconImg(it)}
     <div class="grow" style="min-width:0"><div><b>${esc(it.n)}</b></div><div class="row small">${needTags(it.id)}</div></div>
     ${favBtn(it.id)}
-    <div style="text-align:right" class="small">
+    <div class="small item-prices">
       <div class="price">${T('Барахолка: <b>{0}</b>', fleaPrice(it) ? rub(fleaPrice(it)) : `<span class="muted">${T('нельзя')}</span>`)}</div>
       <div class="price">${it.sell ? `${esc(trader(it.sell.tr).name)}: <b>${rub(it.sell.p)}</b>` : ''}</div>
-      <div class="price muted">${T('{0} / слот', rub(val / slots))}</div>
+      <div class="price muted ${slots === 1 ? 'one-slot' : ''}">${T('{0} / слот', rub(val / slots))}</div>
     </div></div>`;
 }
 function itemDetail(it) {
@@ -2186,6 +2214,7 @@ function itemDetail(it) {
   const fee = B.flea.fee || [0.05, 0.05];
   const flea = fleaPrice(it);
   return `<div class="card detail">
+    <button class="small only-m detail-back" data-act="itemBack">${ic('chevron-right', 'sm back')} ${T('К списку')}</button>
     <div class="row">${iconImg(it, 'icon lg')}<div class="grow"><h3 style="margin:0">${esc(it.n)}</h3><div class="muted small">${T('{0} · {1}×{2} · {3} за клетку', esc(it.s), it.w, it.h, rub(perSlot(it)))}</div></div>${favBtn(it.id)}</div>
     <table class="tbl small" style="margin-top:10px">
       <tr><td>${T('Барахолка (сред. 24ч)')}</td><td class="price"><b>${flea ? rub(it.avg) : T('нельзя продать')}</b></td></tr>
@@ -2251,14 +2280,36 @@ function viewItems() {
   }
   const sel = ui.items.sel ? B.items[ui.items.sel] : null;
   const favN = Object.keys(S.progress.fav || {}).length;
-  return `<div class="split"><div>
+  const recent = tab === 'search' && ui.items.q.trim().length < 2 ? recentItems() : [];
+  return `<div class="split ${sel && ui.items.detail ? 'show-detail' : ''}"><div>
     <div class="tabs" style="margin-bottom:10px">${ITEM_TABS.map(([k, ico, n]) => `<button data-act="iTab" data-v="${k}" class="${tab === k ? 'on' : ''}">${ic(ico, 'sm')} ${n}${k === 'fav' && favN ? ` <span class="muted">${favN}</span>` : ''}</button>`).join('')}</div>
-    <label class="search" style="display:block;margin-bottom:10px">${ic('search')}<input data-input="iSearch" placeholder="${tab === 'search' ? T('Название предмета: например «видеокарта», «LEDX», «БП»') : T('Фильтр по названию…')}" value="${esc(ui.items.q)}" style="font-size:16px" autofocus></label>
+    <label class="search" style="display:block;margin-bottom:10px">${ic('search')}<input data-input="iSearch" placeholder="${tab === 'search' ? T('Название предмета: например «видеокарта», «LEDX», «БП»') : T('Фильтр по названию…')}" value="${esc(ui.items.q)}" style="font-size:16px" ${SMALL() ? '' : 'autofocus'}></label>
     ${tab === 'fav' && !favN ? `<div class="hint neutral">${ic('star')}<div>${T('Здесь будут предметы, за ценой которых вы следите. Нажмите звёздочку рядом с любым предметом.')}</div></div>` : ''}
     ${tab === 'search' && ui.items.q.trim().length < 2 ? `<div class="hint">${ic('lightbulb')}<div>${T('Введите хотя бы 2 буквы. Видно цену на барахолке, у торговцев, цену за слот и для каких квестов/убежища предмет нужен.')}<br><br>${T('Подсказка: в игре нажмите <b>{0}</b> — откроется маленькое окно поиска поверх игры.', esc(keyName(S.settings.hotkeySearch)))}</div></div>` : ''}
-    <div class="list">${res.map((it) => itemRow(it, ui.items.sel)).join('')}</div>
+    ${recent.length ? `<h3 style="margin:16px 0 8px">${T('Недавно смотрели')}</h3>` : ''}
+    <div class="list">${(recent.length ? recent : res).map((it) => itemRow(it, ui.items.sel)).join('')}</div>
   </div><div>${itemDetail(sel)}</div></div>`;
 }
+// Последние открытые предметы: у каждого устройства свои
+const recentIds = () => { try { return JSON.parse(localStorage.getItem('rb_recent')) || []; } catch { return []; } };
+const recentItems = () => recentIds().map((id) => B.items[id]).filter(Boolean);
+function itemPick(id) {
+  ui.items.sel = id; ui.items.detail = true;
+  localStorage.setItem('rb_recent', JSON.stringify([id, ...recentIds().filter((x) => x !== id)].slice(0, 8)));
+}
+// Телефон: подробности открываются вместо списка. Раньше они были под ним, и после нажатия казалось, что ничего не произошло.
+function itemOpenHere(id) {
+  const v = $('#view'), first = !ui.items.detail;
+  if (PHONE() && first) { ui.items.scroll = v.scrollTop; history.pushState({ item: 1 }, ''); }
+  itemPick(id); render();
+  if (PHONE()) v.scrollTop = 0;
+}
+function itemClose() { ui.items.detail = false; render(); $('#view').scrollTop = ui.items.scroll; }
+window.addEventListener('popstate', (e) => {
+  const s = e.state || {};
+  if (!s.nav) navSheet(false);
+  if (view === 'items' && ui.items.detail && !s.item && PHONE() && location.hash === '#items') itemClose();
+});
 
 // ---------- Нужно найти ----------
 function viewNeeded() {
@@ -2278,9 +2329,11 @@ function viewNeeded() {
     const have = S.progress.have[id] || 0;
     const need = f.scope === 'kappa' ? 1 : total + (kappa ? 1 : 0);
     if (f.hideDone && have >= need) continue;
-    rows.push({ it, quests, hide, kappa, need, have, fir });
+    const now = quests.some((x) => x.status === 'active');
+    rows.push({ it, quests: quests.slice().sort((a, b) => (b.status === 'active') - (a.status === 'active')), hide, kappa, need, have, fir, now });
   }
-  rows.sort((a, b) => b.need - a.need || a.it.n.localeCompare(b.it.n));
+  // сверху то, что нужно для взятых квестов; деньги в рейде не ищут, поэтому они в самом конце
+  rows.sort((a, b) => MONEY.has(a.it.id) - MONEY.has(b.it.id) || b.now - a.now || b.need - a.need || a.it.n.localeCompare(b.it.n));
   const tabs = [['all', T('Всё')], ['active', T('Активные квесты')], ['quests', T('Все квесты')], ['hideout', T('Убежище')], ['kappa', T('Каппа')]];
   return `<div class="row" style="margin-bottom:12px">
     <div class="tabs" style="margin:0">${tabs.map(([k, n]) => `<button data-act="nScope" data-v="${k}" class="${f.scope === k ? 'on' : ''}">${n}</button>`).join('')}</div>
@@ -2292,11 +2345,22 @@ function viewNeeded() {
   <div class="list">${rows.map((r) => `<div class="li li-wide">
     ${iconImg(r.it)}
     <div class="grow" style="min-width:0"><b>${esc(r.it.n)}</b> ${r.fir ? '<span class="tag fir">FIR</span>' : ''}
-      <div class="muted small">${[...r.quests.map((x) => ic('scroll-text', 'sm') + ' ' + esc(B.tasks[x.task].name) + ' ×' + x.count), ...r.hide.map((x) => ic('house', 'sm') + ' ' + esc(B.stations[x.station].name) + ' ' + x.level + ' ×' + x.count), r.kappa ? ic('trophy', 'sm') + ` ${T('Каппа')}` : ''].filter(Boolean).join(' · ')}</div></div>
+      ${neededFor(r)}</div>
     <div class="price small muted">${rub(fleaPrice(r.it))}</div>
     ${LootFinder.known(B, r.it.id) ? poolBtn(r.it.id) : ''}
-    <span class="counter"><button class="small" data-act="haveDec" data-id="${r.it.id}">−</button><span class="${r.have >= r.need ? 'good' : ''}">${r.have}/${r.need}</span><button class="small" data-act="haveInc" data-id="${r.it.id}">+</button></span>
-  </div>`).join('')}</div>`;
+    <span class="counter"><button class="small" data-act="haveDec" data-id="${r.it.id}">−</button><label class="have ${r.have >= r.need ? 'good' : ''}" title="${T('Нажмите, чтобы ввести число')}"><input type="number" min="0" inputmode="numeric" data-have="${r.it.id}" value="${r.have}">/ ${num(r.need)}</label><button class="small" data-act="haveInc" data-id="${r.it.id}">+</button></span>
+  </div>`).join('') || `<div class="empty">${ic('circle-check')}<div>${T('Здесь пусто.')}</div></div>`}</div>`;
+}
+const num = (n) => Number(n || 0).toLocaleString(I18N.locale);
+const MONEY = new Set(['5449016a4bdc2d6f028b456f', '5696686a4bdc2da3298b456a', '569668774bdc2da2298b4568']);
+// Для чего нужен предмет: первые три строки, остальное по кнопке
+function neededFor(r) {
+  const byTask = []; // «отдать» и «заложить» в одном квесте — одна строка с общим числом
+  for (const x of r.quests) { const was = byTask.find((y) => y.task === x.task); if (was) was.count += x.count; else byTask.push({ ...x }); }
+  const all = [r.kappa ? `<span>${ic('trophy', 'sm')} ${T('Каппа')}</span>` : '', ...byTask.map((x) => `<span class="${x.status === 'active' ? 'now' : ''}">${ic('scroll-text', 'sm')} ${esc(B.tasks[x.task].name)} ×${num(x.count)}</span>`),
+    ...r.hide.map((x) => `<span>${ic('house', 'sm')} ${esc(B.stations[x.station].name)} ${x.level} ×${num(x.count)}</span>`)].filter(Boolean);
+  const open = ui.needed.open[r.it.id], show = open || all.length <= 4 ? all : all.slice(0, 3);
+  return `<div class="muted small uses">${show.join('')}${all.length > 4 ? `<button class="small ghost inline-btn" data-act="needMore" data-id="${r.it.id}">${open ? T('Свернуть') : T('ещё {0}', all.length - 3)}</button>` : ''}</div>`;
 }
 
 // ---------- Ключи для квестов ----------
@@ -2356,7 +2420,7 @@ function viewKeys() {
       return `<div class="li li-wide key-row ${k.state}">
         ${iconImg(it)}
         <div class="grow" style="min-width:0"><div><b>${esc(it.n)}</b> ${have ? `<span class="tag good-tag">${ic('check', 'sm')} ${T('в схроне: {0}', have)}</span>` : ''}</div>
-          <div class="qchips">${k.tasks.map((t) => { const st = taskStatus(t.id); return `<span class="qchip st-${st}${isDeferred(t.id) ? ' deferred' : ''}" title="${T('{0} · ур. {1} · {2}', esc(trader(t.trader).name), t.lvl, STATUS_RU[st])}">${esc(t.name)} <span class="muted">${esc(trader(t.trader).name)}</span></span>`; }).join('')}</div>
+          <div class="qchips">${k.tasks.map((t) => { const st = taskStatus(t.id); return `<span class="qchip st-${st}${isDeferred(t.id) ? ' deferred' : ''}" title="${taskSub(t, STATUS_RU[st])}">${esc(t.name)} <span class="muted">${esc(trader(t.trader).name)}</span></span>`; }).join('')}</div>
           ${k.maps.length ? `<div class="muted small">${ic('map', 'sm')} ${k.maps.map(esc).join(', ')}</div>` : ''}</div>
         <div class="small" style="text-align:right;min-width:96px"><div class="price"><b>${price ? rub(price) : '—'}</b></div><div class="muted">${fleaPrice(it) ? T('барахолка') : it.buy && it.buy.length ? T('у торговца') : T('только найти')}</div></div>
         <span class="counter" title="${T('Сколько таких ключей у вас в схроне')}"><button class="small" data-act="haveDec" data-id="${k.id}">−</button><span>${have}</span><button class="small" data-act="haveInc" data-id="${k.id}">+</button></span>
@@ -2400,7 +2464,7 @@ function viewTraders() {
     const tasks = byTr[tr.id] || [];
     const st = tasks.map((t) => taskStatus(t.id));
     const done = st.filter((x) => x === 'done').length, act = st.filter((x) => x === 'active').length;
-    const avail = tasks.filter((t) => taskStatus(t.id) === 'available').sort((a, b) => a.lvl - b.lvl);
+    const avail = tasks.filter((t) => taskStatus(t.id) === 'available').sort((a, b) => traderNeeds(a).length - traderNeeds(b).length || a.lvl - b.lvl);
     return `<div class="card trader-card click" data-act="traderQuests" data-id="${tr.id}">
       <div class="row" style="align-items:flex-start;gap:12px">
         <img class="trader-img" src="${esc(tr.img || '')}" alt="" loading="lazy">
@@ -2410,7 +2474,7 @@ function viewTraders() {
           <div class="bar" style="margin-top:6px"><div style="width:${done / tasks.length * 100}%"></div></div>` : ''}
         </div>
       </div>
-      ${avail.length ? `<div class="small" style="margin-top:10px"><div class="muted">${T('Можно взять сейчас:')}</div>${avail.slice(0, 3).map((t) => `<div>${ic('chevron-right', 'sm')} ${esc(t.name)} <span class="muted">${T('ур. {0}', t.lvl)}</span></div>`).join('')}${avail.length > 3 ? `<div class="muted">${T('и ещё {0}', avail.length - 3)}</div>` : ''}</div>` : ''}
+      ${avail.length ? `<div class="small" style="margin-top:10px"><div class="muted">${T('Можно взять сейчас:')}</div>${avail.slice(0, 3).map((t) => `<div>${ic('chevron-right', 'sm')} ${esc(t.name)} <span class="muted">${lvlText(t)}</span></div>`).join('')}${avail.length > 3 ? `<div class="muted">${T('и ещё {0}', avail.length - 3)}</div>` : ''}</div>` : ''}
     </div>`;
   }).join('')}</div>
   <div class="muted small" style="margin-top:10px">${T('Таймер показывает, когда торговец обновит ассортимент: в это время появляются дефицитные патроны и броня.')}</div>`;
@@ -2440,11 +2504,11 @@ function gsGo(type, id) {
   if (type === 'map') { ui.map.mapId = id; ui.map.floor = null; go('map'); }
   if (type === 'trader') { Object.assign(ui.quests, { trader: id, status: 'all', map: '', kappa: false, q: '' }); go('quests'); }
   if (type === 'quest') { const t = B.tasks[id]; Object.assign(ui.quests, { status: 'all', trader: '', map: '', kappa: false, q: t.name }); ui.quests.open[id] = true; go('quests'); }
-  if (type === 'item') { ui.items.sel = id; ui.items.tab = 'search'; ui.items.q = item(id).s || item(id).n; go('items'); }
+  if (type === 'item') { itemPick(id); ui.items.tab = 'search'; ui.items.q = item(id).s || item(id).n; go('items'); }
 }
 function initGlobalSearch() {
   if ($('#gs') || QUICK) return;
-  $('#topbar').insertAdjacentHTML('afterbegin', `<div class="gs" id="gs"><label class="search">${ic('search', 'sm')}<input id="gsInput" placeholder="${T('Поиск: квест, предмет, карта…')}" autocomplete="off"></label><div class="gs-res hidden" id="gsRes"></div></div>`);
+  $('#topbar').insertAdjacentHTML('afterbegin', `<div class="gs" id="gs"><label class="search">${ic('search', 'sm')}<input id="gsInput" placeholder="${T('Поиск: квест, предмет…')}" autocomplete="off"></label><div class="gs-res hidden" id="gsRes"></div></div>`);
   const inp = $('#gsInput'), res = $('#gsRes');
   inp.oninput = () => { const h = gsResults(inp.value); res.innerHTML = h; res.classList.toggle('hidden', !h); };
   inp.onfocus = () => { if (inp.value.trim().length >= 2) res.classList.remove('hidden'); };
@@ -2488,12 +2552,15 @@ function viewKappa() {
     <div class="card"><h3>${T('Предметы «Коллекционера»: {0} / {1}', got, objs.length)}</h3><div class="bar"><div style="width:${objs.length ? got / objs.length * 100 : 0}%"></div></div>
       <div class="muted small" style="margin-top:6px">${T('Все предметы должны быть найдены в рейде. Нажмите на карточку, когда предмет у вас.')}</div></div>
     <div class="card"><h3>${T('Квесты для Каппы: {0} / {1}', kappaTasks.length - left.length, kappaTasks.length)}</h3><div class="bar"><div style="width:${kappaTasks.length ? (kappaTasks.length - left.length) / kappaTasks.length * 100 : 0}%"></div></div>
+      ${col ? `<div class="muted small" style="margin-top:6px">${T('Чтобы взять «Коллекционера»: {0}.', [col.lvl > 1 ? T('уровень {0}', col.lvl) : '', ...traderNeeds(col)].filter(Boolean).join(', '))}</div>` : ''}
       <div class="row" style="margin-top:8px"><button class="small" data-act="kappaQuests">${T('Показать оставшиеся квесты')}</button></div></div>
   </div>
   <div class="kappa-grid">${objs.map((o) => { const it = item(o.items[0]); const on = S.progress.kappa[it.id] || objComplete(o); return `<div class="kappa-item ${on ? 'got' : ''}" data-act="kappaToggle" data-id="${it.id}" title="${esc(it.n)}">${ic('circle-check', 'tick')}${iconImg(it, '')}<div>${esc(it.s)}</div><div class="muted">${rub(fleaPrice(it))}</div></div>`; }).join('')}</div>`;
 }
 
 // ---------- Боссы ----------
+// в данных части тела стоят в винительном падеже: «попадание в левую руку»
+const PART = { голову: 'голова', 'левую руку': 'левая рука', 'левую ногу': 'левая нога', 'правую руку': 'правая рука', 'правую ногу': 'правая нога' };
 function viewBosses() {
   const byMob = {};
   for (const m of Object.values(B.maps)) {
@@ -2508,7 +2575,7 @@ function viewBosses() {
   return `<div class="grid cols2">${cards.map(({ mob, list }) => `<div class="card boss">
     <img src="${esc(mob.img || '')}" alt="" loading="lazy">
     <div class="grow"><h3>${esc(mob.name)}</h3>
-      <div class="small">${T('<b>Здоровье:</b> {0}', mob.health || '?')} ${mob.parts.length ? `<span class="muted">(${mob.parts.map((p) => `${esc(p.part)} ${p.max}`).join(', ')})</span>` : ''}</div>
+      <div class="small">${T('<b>Здоровье:</b> {0}', mob.health || '?')} ${mob.parts.length ? `<span class="muted">(${mob.parts.map((p) => `${esc(PART[p.part] || p.part)} ${p.max}`).join(', ')})</span>` : ''}</div>
       <div class="small" style="margin-top:6px">${list.map(({ m, b }) => `<div>${ic('map', 'sm')} <b>${esc(m.name)}</b> — ${Math.round(b.chance * 100)}%${b.locs.some((l) => l.name) ? ` <span class="muted">(${[...new Set(b.locs.map((l) => esc(l.name)).filter(Boolean))].slice(0, 5).join(', ')})</span>` : ''}${b.escorts.length ? ` ${T('· охрана: {0}', b.escorts.map((e) => esc((B.mobs[e.mob] || {}).name || e.mob)).join(', '))}` : ''}</div>`).join('')}</div>
       ${mob.gear.length ? `<div class="row small" style="margin-top:6px">${mob.gear.slice(0, 8).map((g) => iconImg(item(g), 'icon sm')).join('')}</div>` : ''}
     </div></div>`).join('')}</div>`;
@@ -2521,7 +2588,7 @@ const CALIBERS = {
   Caliber762x39: '7.62x39', Caliber762x51: '7.62x51', Caliber762x54R: '7.62x54R', Caliber366TKM: T('.366 ТКМ'), Caliber9x39: '9x39',
   Caliber127x55: '12.7x55', Caliber86x70: '.338 Lapua', Caliber12g: '12/70', Caliber20g: '20/70', Caliber23x75: '23x75',
   Caliber40x46: T('40x46 ВОГ'), Caliber30x29: '30x29', Caliber762x35: '.300 BLK', Caliber68x51: '6.8x51', Caliber127x99: '12.7x99',
-  Caliber93x64: '9.3x64', Caliber40mmRU: T('40мм'), Caliber725: '7.25', Caliber26x75: T('Сигнальные'), Caliber20x1mm: T('20x1мм'),
+  Caliber93x64: '9.3x64', Caliber127x33: '.50 AE', Caliber784x49: '.308 ME', Caliber58x42: '5.8x42', Caliber40mmRU: T('40мм'), Caliber725: '7.25', Caliber26x75: T('Сигнальные'), Caliber20x1mm: T('20x1мм'),
 };
 function armorRating(pen, cls) {
   const d = pen - cls * 10;
@@ -2536,7 +2603,8 @@ function viewAmmo() {
     const v = (x) => sortKey === 'dmg' ? x.ammo.damage * (x.ammo.projectileCount || 1) : sortKey === 'price' ? -(ammoPrice(x) || 1e9) : x.ammo.penetrationPower;
     return v(b) - v(a);
   });
-  return `<div class="tabs">${cals.map((c) => `<button data-act="ammoCal" data-v="${c}" class="${c === ui.ammo.caliber ? 'on' : ''}">${esc(CALIBERS[c] || c.replace('Caliber', ''))}</button>`).join('')}</div>
+  return `<select class="only-m ammo-sel" data-input="ammoCal" title="${T('Калибр')}">${cals.map((c) => `<option value="${c}" ${c === ui.ammo.caliber ? 'selected' : ''}>${esc(CALIBERS[c] || c.replace('Caliber', ''))}</option>`).join('')}</select>
+  <div class="tabs not-m">${cals.map((c) => `<button data-act="ammoCal" data-v="${c}" class="${c === ui.ammo.caliber ? 'on' : ''}">${esc(CALIBERS[c] || c.replace('Caliber', ''))}</button>`).join('')}</div>
   <div class="tbl-x"><table class="tbl"><thead><tr><th>${T('Патрон')}</th><th data-act="ammoSort" data-v="dmg">${T('Урон ▾')}</th><th data-act="ammoSort" data-v="pen">${T('Пробитие ▾')}</th><th>${T('Урон броне')}</th><th>${T('Фрагм.')}</th><th>${T('Скорость')}</th><th title="${T('Приблизительная эффективность против класса брони 1–6')}">${T('Класс брони 1-6')}</th><th data-act="ammoSort" data-v="price">${T('Цена ▾')}</th></tr></thead>
   <tbody>${list.map((a) => { const p = a.ammo; return `<tr data-act="ammoItem" data-id="${a.id}">
     <td><div class="row">${iconImg(a, 'icon sm')}<span>${esc(a.s)}</span>${p.tracer ? `<span class="tag">${T('трассер')}</span>` : ''}</div></td>
@@ -2613,6 +2681,11 @@ function viewSettings() {
     <div class="card"><h3>${T('Данные')}</h3>
       <div class="small muted">${T('Данные игры и цены берутся из открытого API tarkov.dev и обновляются автоматически (цены — раз в 30 минут). Схемы карт: tarkov-dev-svg-maps (Shebuka и участники), лицензия CC BY-NC-SA 4.0. Последнее обновление: {0}.', new Date(B.updated).toLocaleString(I18N.locale))}</div>
       <div class="row" style="margin-top:10px"><button data-act="refresh">${T('Обновить сейчас')}</button><button data-act="resetProgress">${T('Сбросить прогресс ({0})', s.gameMode === 'pve' ? 'PvE' : 'PvP')}</button></div>
+      ${S.undo ? `<div class="hint neutral small" style="margin-top:10px">${ic('rotate-ccw', 'sm')}<div>${T('Прежний прогресс ещё хранится ({0}, {1}).', S.undo.mode === 'pve' ? 'PvE' : S.undo.mode === 'all' ? 'PvP + PvE' : 'PvP', agoText(S.undo.t))}<br><button class="small" style="margin-top:6px" data-act="undoProgress">${T('Вернуть его')}</button></div></div>` : ''}
+    </div>
+    <div class="card"><h3>${T('Копия прогресса')}</h3>
+      <div class="small muted">${T('Квесты, убежище, ключи, Каппа, метки и сборки в одном файле, PvP и PvE вместе. Пригодится при переустановке Windows или переходе на другой компьютер.')}</div>
+      <div class="row" style="margin-top:10px"><button data-act="backupSave">${ic('download', 'sm')} ${T('Сохранить в файл')}</button><button data-act="backupLoad">${ic('folder-open', 'sm')} ${T('Загрузить из файла')}</button><input type="file" id="backupFile" accept=".json,application/json" class="hidden"></div>
     </div>
     <div class="card"><h3>${T('Журнал')}</h3><div class="logbox" id="logbox">${(S.logs || []).map(esc).join('\n')}</div></div>
   </div></div>`;
@@ -2808,10 +2881,18 @@ function render() {
   v.classList.toggle('enter', switched);
   v.innerHTML = (view === 'map' ? '' : pageHead(view)) + fn();
   v.scrollTop = scroll;
+  if (PHONE()) tabsToView(v);
   if (view === 'map') afterMap();
   if (view === 'items' && ui.items.sel) drawPriceChart(ui.items.sel);
   if (view === 'settings') afterSettings();
   if (view === 'builder') afterBuilder();
+}
+// Телефон: вкладки стоят в одну строку и листаются вбок, выбранная должна быть на виду
+function tabsToView(root) {
+  for (const box of root.querySelectorAll('.tabs, .qtraders')) {
+    const on = box.querySelector('.on');
+    if (on && box.scrollWidth > box.clientWidth) box.scrollLeft = on.offsetLeft - box.offsetLeft - (box.clientWidth - on.offsetWidth) / 2;
+  }
 }
 // перерисовка с сохранением фокуса в поле ввода
 function rerenderKeepFocus() {
@@ -2835,10 +2916,41 @@ function onProgress() {
 
 // ---------- события ----------
 document.addEventListener('click', (e) => {
+  // нажали на раздел, который уже открыт: возвращаемся к его началу
+  const same = e.target.closest('#nav a.active');
+  if (same && view !== 'map') { e.preventDefault(); if (view === 'items' && ui.items.detail && PHONE()) { if ((history.state || {}).item) history.back(); else itemClose(); } else $('#view').scrollTo({ top: 0, behavior: 'smooth' }); return; }
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const { act, id, v } = el.dataset;
   const A = {
+    navMore: () => navSheet(!$('#navSheet')),
+    navClose: () => { if ((history.state || {}).nav) history.back(); else navSheet(false); },
+    // запись истории с меню заменяем разделом, чтобы «Назад» вернул туда, где меню открыли
+    navGo: () => { navSheet(false); if (view === v) { if ((history.state || {}).nav) history.back(); } else location.replace('#' + v); },
+    headMore: () => el.classList.toggle('full'),
+    hintHide: () => { localStorage.setItem('rb_nohint', '1'); $('#mapEmpty').classList.add('hidden'); },
+    itemBack: () => { if ((history.state || {}).item) history.back(); else itemClose(); },
+    needMore: () => { ui.needed.open[id] = !ui.needed.open[id]; render(); },
+    backupSave: () => api('/api/backup').then((b) => {
+      const a = document.createElement('a'), d = new Date();
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(b, null, 1)], { type: 'application/json' }));
+      a.download = `RaidBuddy-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }).catch((e) => toast(e.message, 'circle-alert', 3500)),
+    backupLoad: () => {
+      const f = $('#backupFile');
+      f.onchange = async () => {
+        const file = f.files[0]; f.value = '';
+        if (!file) return;
+        try {
+          let restore;
+          try { restore = JSON.parse(await file.text()); } catch { throw new Error(T('Это не копия прогресса Raid Buddy')); }
+          progressSwap(await api('/api/progress', { restore }), T('Прогресс загружен из файла'));
+        } catch (e) { toast(e.message, 'circle-alert', 3500); }
+      };
+      f.click();
+    },
+    undoProgress: () => api('/api/progress', { undo: true }).then((r) => progressSwap(r, T('Прежний прогресс возвращён'))).catch((e) => toast(e.message, 'circle-alert', 3500)),
     openMap: () => { ui.map.mapId = id; ui.map.floor = null; location.hash = 'map'; },
     pickPlan: () => { ui.overview.map = id; render(); },
     qStatus: () => { ui.quests.status = v; render(); },
@@ -2871,7 +2983,7 @@ document.addEventListener('click', (e) => {
     oInc: () => { const o = findObj(id); setProgress([{ section: 'objectives', key: id, value: Math.min(o.count || 1, objDone(o) + 1) }]); },
     oDec: () => { const o = findObj(id); setProgress([{ section: 'objectives', key: id, value: Math.max(0, objDone(o) - 1) || null }]); },
     url: () => openUrl(el.dataset.url),
-    itemSel: () => { if (QUICK) { ui.items.sel = id; return; } ui.items.sel = id; render(); },
+    itemSel: () => { if (QUICK) { ui.items.sel = id; return; } itemOpenHere(id); },
     nScope: () => { ui.needed.scope = v; render(); },
     haveInc: () => setProgress([{ section: 'have', key: id, value: (S.progress.have[id] || 0) + 1 }]),
     haveDec: () => setProgress([{ section: 'have', key: id, value: Math.max(0, (S.progress.have[id] || 0) - 1) || null }]),
@@ -2879,7 +2991,7 @@ document.addEventListener('click', (e) => {
     kappaQuests: () => { Object.assign(ui.quests, { kappa: true, status: 'all' }); location.hash = 'quests'; },
     ammoCal: () => { ui.ammo.caliber = v; render(); },
     ammoSort: () => { ui.ammo.sort = v; render(); },
-    ammoItem: () => { ui.items.sel = id; ui.items.q = B.items[id].s; location.hash = 'items'; },
+    ammoItem: () => { itemPick(id); ui.items.tab = 'search'; ui.items.q = B.items[id].s; location.hash = 'items'; },
     mapStyle: () => {
       const next = mapStyle() === 'sat' ? 'svg' : 'sat';
       if (!S.remote) return setSettings({ mapStyle: next }).then(render);
@@ -2944,7 +3056,7 @@ document.addEventListener('click', (e) => {
     sqDelMark: () => squadApi({ type: 'delMark', id }).then(() => { if (view === 'map') MapView.drawSquad(); }),
     favToggle: () => setProgress([{ section: 'fav', key: id, value: !isFav(id) || null }]),
     qDefer: () => setProgress([{ section: 'deferred', key: id, value: !isDeferred(id) || null }]).then(() => toast(isDeferred(id) ? T('Квест отложен: он не будет мешать в плане рейда и на карте') : T('Квест возвращён'), 'pause', 2200)),
-    iTab: () => { ui.items.tab = v; render(); },
+    iTab: () => { ui.items.tab = v; ui.items.detail = false; render(); },
     kTab: () => { ui.keys.tab = v; render(); },
     keyMap: () => {
       const k = keyLocks(id)[0];
@@ -2952,7 +3064,7 @@ document.addEventListener('click', (e) => {
       ui.map.mapId = k.mapId; ui.map.floor = null; ui.map.focus = { mapId: k.mapId, p: k.p, layer: 'keys' }; location.hash = 'map';
       if (view === 'map') render();
     },
-    itemOpen: () => { ui.items.sel = id; ui.items.tab = 'search'; ui.items.q = item(id).s || item(id).n; location.hash = 'items'; if (view === 'items') render(); },
+    itemOpen: () => { itemPick(id); ui.items.tab = 'search'; ui.items.q = item(id).s || item(id).n; location.hash = 'items'; if (view === 'items') render(); },
     tCat: () => { ui.tiers.cat = v; render(); },
     traderQuests: () => { Object.assign(ui.quests, { trader: id, status: 'all', map: '', kappa: false, q: '' }); location.hash = 'quests'; },
     gsGo: () => gsGo(el.dataset.type, id),
@@ -2986,7 +3098,7 @@ document.addEventListener('click', (e) => {
     refresh: async () => { toast(T('Обновляю данные…')); try { await api('/api/refresh', {}, 120000); } catch (e) { toast(T('Не удалось обновить данные: {0}', e.message), 'wifi-off', 3500); } },
     resetProgress: () => {
       if (el.dataset.confirm !== '1') { el.dataset.confirm = '1'; el.textContent = T('Точно сбросить? Нажмите ещё раз'); return; }
-      api('/api/progress', { reset: true }).then((r) => { S.progress = r.progress; onProgress(); toast(T('Прогресс сброшен')); });
+      api('/api/progress', { reset: true }).then((r) => progressSwap(r, T('Прогресс сброшен. Вернуть можно здесь же, в «Настройках»')));
     },
     resetToken: () => api('/api/action', { type: 'resetToken' }).then(() => { toast(T('Ключ сменён — отсканируйте QR заново')); render(); }),
     closeQuick: () => api('/api/action', { type: 'closeQuick' }),
@@ -2997,6 +3109,7 @@ document.addEventListener('click', (e) => {
   if (act.startsWith('bd') && builderAct(act, el)) e.preventDefault();
   if (/^p[lv][A-Z]/.test(act) && Places.act(act, el)) e.preventDefault();
 });
+function progressSwap(r, msg) { S.progress = r.progress; S.undo = r.undo; onProgress(); toast(msg, 'check', 3500); }
 // Открыть карту на точке цели. Дневную карту на ночную не меняем: места там те же.
 function goPoint(x) {
   const same = mapGroup(ui.map.mapId).includes(x.map);
@@ -3012,13 +3125,15 @@ document.addEventListener('input', (e) => {
   const val = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
   const map = {
     qSearch: () => { ui.quests.q = val; }, qTrader: () => { ui.quests.trader = val; }, qMap: () => { ui.quests.map = val; }, qKappa: () => { ui.quests.kappa = val; },
-    iSearch: () => { ui.items.q = val; }, kSearch: () => { ui.keys.q = val; }, nFir: () => { ui.needed.fir = val; }, nHide: () => { ui.needed.hideDone = val; }, nSearch: () => { ui.needed.q = val; },
+    iSearch: () => { ui.items.q = val; ui.items.detail = false; }, kSearch: () => { ui.keys.q = val; }, nFir: () => { ui.needed.fir = val; }, nHide: () => { ui.needed.hideDone = val; }, nSearch: () => { ui.needed.q = val; },
+    ammoCal: () => { ui.ammo.caliber = val; },
     hLevel: () => { setProgress([{ section: 'hideout', key: e.target.dataset.id, value: Number(val) || null }]); },
   };
   if (map[k]) { map[k](); if (k !== 'hLevel') { clearTimeout(rerenderKeepFocus.t); rerenderKeepFocus.t = setTimeout(rerenderKeepFocus, k.endsWith('Search') ? 120 : 0); } }
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'sqRename') { squadApi({ type: 'name', name: e.target.value }).then(() => toast(T('Имя сохранено'), 'check', 1400)); return; }
+  if (e.target.dataset.have) { setProgress([{ section: 'have', key: e.target.dataset.have, value: Math.max(0, Math.round(Number(e.target.value) || 0)) || null }]).catch(() => {}); return; }
   const k = e.target.dataset.set;
   if (!k) return;
   let val = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
@@ -3034,7 +3149,9 @@ document.addEventListener('keydown', (e) => {
 window.addEventListener('hashchange', () => {
   const h = location.hash.slice(1);
   if (QUICK) return;
-  view = NAV.some((n) => n[0] === h) ? h : 'overview';
+  const next = NAV.some((n) => n[0] === h) ? h : 'overview';
+  if (view === 'items' && next !== 'items') { ui.items.detail = false; ui.items.scroll = 0; }
+  view = next; navSheet(false);
   render();
 });
 
@@ -3183,6 +3300,7 @@ const EVENTS = {
   },
   raid: (r) => {
     const mapChanged = r.mapId && r.mapId !== S.raid.mapId;
+    if (mapChanged || (r.phase !== S.raid.phase && r.phase === 'loading')) ui.overview.map = null; // новый рейд — план его карты
     S.raid = r;
     if (QUICK) return;
     if (mapChanged && view === 'map') { ui.map.mapId = r.mapId; ui.map.floor = null; render(); } else if (view === 'map' && MapView.alive()) { renderTop(); MapView.drawPlayer(false); } else render();

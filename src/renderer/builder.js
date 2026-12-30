@@ -13,7 +13,8 @@ const WEAPON_CATS = [
   ['grenade-launcher', T('Гранатомёты')], ['special-weapon', T('Особое')],
 ];
 const FIRE_RU = { single: T('одиночный'), fullauto: T('автомат'), burst: T('очередь'), 'semiauto': T('полуавтомат'), doublet: T('двойной') };
-const CAL_RU = (c) => String(c || '').replace(/^Caliber/, '').replace(/x/, '×').replace(/^(\d)(\d{2})×/, '$1.$2×').replace(/^12g$/, T('12 калибр')).replace(/^20g$/, T('20 калибр'));
+const CAL_RU = (c) => (c === 'Caliber12g' ? T('12 калибр') : c === 'Caliber20g' ? T('20 калибр') : CALIBERS[c] || String(c || '').replace(/^Caliber/, ''));
+const plainX = (s) => s.toLowerCase().replace(/(\d)\s*[xх×*]\s*(?=\d)/g, '$1x').replace(/(\d),(\d)/g, '$1.$2'); // «5,45х39» с русскими буквой и запятой — то же самое
 
 // в адресе есть язык: телефон хранит ответ у себя, и после смены языка нужен другой
 const builderPath = (mode = S.settings.gameMode || 'regular') => `/api/builder?mode=${mode}&lang=${I18N.lang}`;
@@ -194,12 +195,12 @@ function weaponImg(id) {
 }
 
 function weaponPicker() {
-  const q = BU.q.trim().toLowerCase();
+  const q = plainX(BU.q.trim());
   const saved = Object.values(S.progress.builds || {}).filter((b) => BD.weapons[b.weapon]).sort((a, b) => b.t - a.t);
   const list = Object.keys(BD.weapons).map((id) => ({ id, it: B.items[id], w: BD.weapons[id] }))
     .filter((x) => x.it && (x.w.slots || []).length)
     .filter((x) => !BU.cat || x.w.cat === BU.cat)
-    .filter((x) => !q || (x.it.n + ' ' + x.it.s + ' ' + CAL_RU(x.w.cal)).toLowerCase().includes(q))
+    .filter((x) => !q || plainX(x.it.n + ' ' + x.it.s + ' ' + CAL_RU(x.w.cal)).includes(q))
     .sort((a, b) => (WEAPON_CATS.findIndex((c) => c[0] === a.w.cat) - WEAPON_CATS.findIndex((c) => c[0] === b.w.cat)) || a.it.s.localeCompare(b.it.s, I18N.lang));
   const cats = WEAPON_CATS.filter(([k]) => Object.values(BD.weapons).some((w) => w.cat === k));
   return `${saved.length ? `<div class="card" style="margin-bottom:14px"><h3 class="card-title">${ic('bookmark')} ${T('Мои сборки')}</h3>
