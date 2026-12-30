@@ -9,6 +9,37 @@ assert(Math.abs(shot.rotation - 90) < 0.01, 'поворот ' + shot.rotation);
 assert.strictEqual(parseScreenshotName('2026-12-18[14-05] (0).png'), null);
 assert.strictEqual(parseScreenshotName('random.png'), null);
 
+// Прогресс: копия в файл, загрузка, отмена сброса, испорченный файл настроек
+{
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { Store, emptyProgress } = require('../src/store');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-store-')), file = path.join(dir, 'raid-buddy.json');
+  const a = new Store(dir);
+  a.progress.regular.tasks.q1 = 'done'; a.progress.pve.have.i1 = 3; a.flush();
+  const copy = JSON.parse(JSON.stringify(a.backup('1.9.0')));
+  assert(!JSON.stringify(copy).includes(a.settings.phoneToken), 'ключ телефона не должен попадать в копию');
+
+  a.keepUndo('regular'); a.progress.regular = emptyProgress(); a.progress.pve.have.i2 = 1; a.flush();
+  const b = new Store(dir); // отмена сброса переживает перезапуск
+  assert.deepStrictEqual(b.progress.regular.tasks, {});
+  assert(b.undoLast()); assert.strictEqual(b.progress.regular.tasks.q1, 'done');
+  assert.strictEqual(b.progress.pve.have.i2, 1, 'отмена сброса PvP не трогает PvE');
+  assert.strictEqual(b.undoLast(), false);
+
+  for (const bad of [null, 5, {}, { app: 'raid-buddy' }, { app: 'raid-buddy', progress: {} }, { app: 'other', progress: { regular: {} } }]) assert.strictEqual(b.restore(bad), false);
+  assert.strictEqual(b.undo, null, 'чужой файл ничего не меняет');
+  copy.progress.regular.markers = 'мусор'; copy.progress.regular.fav = []; copy.progress.regular.extra = { x: 1 };
+  b.progress.regular = emptyProgress(); assert(b.restore(copy));
+  assert.strictEqual(b.progress.regular.tasks.q1, 'done');
+  assert.deepStrictEqual([b.progress.regular.markers, b.progress.regular.fav, b.progress.regular.extra], [{}, {}, undefined]);
+
+  b.flush(); new Store(dir); fs.writeFileSync(file, '{"settings":{');
+  const c = new Store(dir);
+  assert.strictEqual(c.progress.regular.tasks.q1, 'done', 'испорченный файл: берём копию с прошлого запуска');
+  assert.strictEqual(c.settings.phoneToken, b.settings.phoneToken);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 // Папка скриншотов, выбранная вручную
 {
   const fs = require('fs'), os = require('os'), path = require('path');

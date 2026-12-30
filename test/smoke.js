@@ -74,6 +74,32 @@ const limit = setTimeout(() => { console.error('Проход по экранам
     const after = await x.js(marks);
     if (after !== need) bad.push(`${x.name}: после обновления данных целей ${after}, а должно быть ${need}`);
   }
+  // Телефон: меню «Ещё» открывает любой раздел, цена предмета видна сразу после нажатия, «Назад» возвращает к списку
+  phone.at('меню и цены');
+  const ph = async (f, what, ...a) => { const r = await phone.js(f, ...a); if (r !== true) bad.push(`телефон: ${what}${r ? ' — ' + r : ''}`); await wait(200); };
+  await ph('() => { document.querySelector(".nav-more").click(); return document.querySelectorAll("#navSheet button").length === NAV.length; }', 'в меню «Ещё» не все разделы');
+  await ph('() => { document.querySelector("#navSheet [data-v=bosses]").click(); return true; }', 'меню');
+  await ph('() => view === "bosses" && !document.querySelector("#navSheet")', 'раздел из «Ещё» не открылся');
+  await ph('() => { location.hash = "items"; return true; }', 'цены');
+  await ph('() => { ui.items.tab = "top"; render(); document.querySelector(".li[data-act=itemSel]").click(); return true; }', 'цены');
+  const seen = '() => { const r = document.querySelector(".detail").getBoundingClientRect(); return r.height > 0 && r.top < innerHeight; }';
+  await ph(seen, 'после нажатия на предмет цена не видна');
+  await phone.js('() => history.back()'); await wait(400);
+  await ph('() => view === "items" && !ui.items.detail && document.querySelector(".li[data-act=itemSel]").offsetHeight > 0', '«Назад» не вернул к списку предметов');
+  // «На карте»: окошко точки открывается само
+  await pc.js('() => { location.hash = "map"; const t = activeTasks().find((x) => x.objectives.some((o) => !objComplete(o) && objPoints(o, allMapIds()).length)); goPoint(objPoints(t.objectives.find((o) => !objComplete(o) && objPoints(o, allMapIds()).length), allMapIds())[0]); }');
+  await wait(1500);
+  if (!await pc.js('() => !!document.querySelector(".leaflet-popup")')) bad.push('ПК: «На карте» не открыло окошко цели');
+  // копия прогресса: сброс, отмена, загрузка из файла; с телефона прогресс не сбросить
+  const flow = await pc.js(`async () => {
+    const n = () => Object.keys(S.progress.tasks).length, was = n(), copy = await api('/api/backup'), out = [];
+    progressSwap(await api('/api/progress', { reset: true }), 'x'); out.push(n() === 0 && !!S.undo);
+    progressSwap(await api('/api/progress', { undo: true }), 'x'); out.push(n() === was && !S.undo);
+    progressSwap(await api('/api/progress', { reset: true }), 'x'); progressSwap(await api('/api/progress', { restore: copy }), 'x'); out.push(n() === was);
+    return was > 0 && out.every(Boolean) ? '' : JSON.stringify([was, out]);
+  }`);
+  if (flow) bad.push('копия и отмена сброса: ' + flow);
+  if (!await phone.js('async () => { const n = Object.keys(S.progress.tasks).length; const r = await api("/api/progress", { reset: true }); return n > 0 && Object.keys(r.progress.tasks).length === n && !(await fetch("/api/backup?t=test")).ok; }')) bad.push('телефон смог сбросить или скачать прогресс');
   bad.forEach((b) => console.error('✗ ' + b));
   console.log(bad.length ? `Ошибок: ${bad.length}` : `Проход по экранам пройден: ${LANGS.length} языков, ПК и телефон`);
   clearTimeout(limit);

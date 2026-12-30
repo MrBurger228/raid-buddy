@@ -1068,3 +1068,60 @@ label.row:has(> input[type="checkbox"]) { flex-wrap: nowrap; } label.row > input
   .tier-l { justify-content: flex-start; padding-top: 14px; }
   .tbl-x .tbl td:first-child .row { flex-wrap: nowrap; }
 }
+
+/* ---------- 1.9.0 ---------- */
+.nav-more { display: none; }
+.tag.here { background: var(--accent-soft); color: var(--accent); }
+.good-tag { white-space: nowrap; }
+.item-prices { text-align: right; }
+.uses { display: flex; flex-wrap: wrap; gap: 3px 14px; margin-top: 4px; align-items: center; } .uses span { overflow-wrap: anywhere; } .uses .now { color: var(--text); }
+.have { display: inline-flex; align-items: center; gap: 4px; padding: 0 4px; font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: text; }
+.have input { width: 58px; padding: 2px 6px; text-align: right; font: inherit; color: inherit; background: rgba(255,255,255,.05); border-radius: 7px; -moz-appearance: textfield; }
+.have input::-webkit-inner-spin-button { display: none; }
+.map-empty .icon-btn { pointer-events: auto; flex: none; margin-left: auto; }
+#topbar .gs { flex: 1 1 210px; max-width: 320px; } #topbar .gs input { width: 100%; }
+#navSheet { position: fixed; inset: 0; z-index: 4000; display: flex; flex-direction: column; justify-content: flex-end; }
+.ns-back { position: absolute; inset: 0; background: rgba(3, 4, 5, .62); animation: fadeIn .15s; }
+.ns { position: relative; max-height: 86%; overflow-y: auto; padding: 4px 14px calc(16px + env(safe-area-inset-bottom)); background: #0e1115; border-top: 1px solid var(--line2); border-radius: 22px 22px 0 0; animation: sheetUp .2s var(--ease); }
+.ns-grip { display: grid; place-items: center; height: 24px; } .ns-grip span { width: 44px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.25); }
+.ns-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 6px 0 12px; }
+.ns-grid button { position: relative; flex-direction: column; justify-content: center; gap: 7px; min-height: 78px; padding: 10px 4px; border-radius: 15px; font-size: 12.5px; line-height: 1.2; white-space: normal; text-align: center; hyphens: auto; }
+.ns-grid button .i { width: 23px; height: 23px; color: var(--muted); } .ns-grid button.on { background: var(--accent-soft); border-color: var(--accent); } .ns-grid button.on .i { color: var(--accent); }
+.ns-grid .badge { position: absolute; top: 7px; right: 7px; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 10.5px; padding: 1px 7px; border-radius: 9px; }
+
+@media (max-width: 760px) {
+  /* меню: четыре раздела и «Ещё» на всю ширину, ничего не листается */
+  #nav { overflow: hidden; -webkit-mask-image: none; mask-image: none; }
+  #nav a:not(.main) { display: none; }
+  #nav a.main, .nav-more { display: flex; flex: 1 1 0; min-width: 0; min-height: 54px; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 6px 2px; font-size: 11px; font-weight: 550; }
+  .nav-more, .nav-more:hover { background: none; border: 0; box-shadow: none; color: var(--muted); border-radius: 12px; }
+  .nav-more .i { width: 32px; height: 32px; padding: 6px; border-radius: 9px; background: rgba(255,255,255,.035); }
+  .nav-more.active { color: var(--text); } .nav-more.active .i { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: var(--accent-ink); }
+  #nav a.main .badge { display: block; position: absolute; top: 3px; left: calc(50% + 8px); margin: 0; }
+  #topbar .gs { flex: 1 1 0; max-width: none; }
+  /* заголовок в одну-две строки: на экране должно быть видно само содержимое */
+  .page-head { gap: 11px; margin-bottom: 13px; } .page-head > div:last-child { min-width: 0; }
+  .page-head .hicon { width: 36px; height: 36px; border-radius: 11px; } .page-head .hicon .i { width: 19px; height: 19px; }
+  .page-head h1 { font-size: 19px; } .page-head p { margin-top: 1px; font-size: 12.5px; line-height: 1.35; }
+  .page-head p:not(.full) { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+  /* вкладки в одну строку, листаются пальцем */
+  .split > * { min-width: 0; }
+  #view .tabs:not(#sideTabs), #view .qtraders { display: flex; max-width: 100%; flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; position: relative; }
+  #view .tabs::-webkit-scrollbar, #view .qtraders::-webkit-scrollbar { display: none; }
+  #view .tabs:not(#sideTabs) button, #view .qtraders button { flex: none; min-height: 38px; white-space: nowrap; }
+  #view .tabs.not-m:not(#sideTabs) { display: none; } #view .split .li .star { display: none; } .ammo-sel { display: block; width: 100%; min-height: 44px; margin-bottom: 10px; font-size: 16px; }
+  /* список предметов: название целиком, цены строкой под ним, чтобы длинные подписи на других языках не сжимали название */
+  .item-row { flex-wrap: wrap; row-gap: 6px; } .item-row > .grow { flex: 1 1 calc(100% - 110px); }
+  .item-prices { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 2px 14px; text-align: left; } .item-prices .one-slot { display: none; }
+  /* цена предмета — на весь экран вместо списка */
+  .split > div:last-child { display: none; } .split.show-detail > div:first-child { display: none; } .split.show-detail > div:last-child { display: block; }
+  .detail-back { display: inline-flex; min-height: 40px; margin-bottom: 12px; }
+  .counter button { min-width: 36px; min-height: 36px; } .have input { width: 48px; min-height: 34px; font-size: 16px; }
+  /* поле поиска — на всю свободную ширину строки */
+  #view .row > .search { flex: 1 1 170px; } #view .row > .search input { width: 100% !important; } #view .row > .spacer:has(+ .search) { display: none; }
+  .ov-plan h2 { flex: 1 1 100%; } .ov-plan .tag.here { margin-right: auto; }
+  .ov { display: flex; flex-direction: column; } .ov > .grid.cols3 { order: 2; margin: 14px 0 0 !important; } .ov > .grid.cols2 { display: flex; flex-direction: column; } .ov-plan { order: -1; }
+}
+@media (max-height: 520px) and (min-width: 761px) and (pointer: coarse) {
+  .nav-more { display: none; } #topbar .hide-m { display: none; } #topbar { min-height: 0; padding: 7px 12px; } #view { padding: 14px 18px 24px; }
+}

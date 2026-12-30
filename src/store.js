@@ -50,6 +50,16 @@ function emptyProgress() {
   };
 }
 
+// Копия прогресса из файла: берём только известные разделы нужного вида, остальное — как у нового игрока
+function cleanProgress(raw) {
+  const out = emptyProgress();
+  for (const [k, def] of Object.entries(out)) {
+    const v = raw && raw[k];
+    if (v && typeof v === typeof def && !Array.isArray(v)) out[k] = v;
+  }
+  return out;
+}
+
 const applyOps = require('./renderer/ops').apply;
 
 // В новом рейде лут снова на местах: отметки «уже был» сбрасываем. started — время начала загрузки карты.
@@ -67,8 +77,10 @@ class Store {
     this.dir = dir;
     fs.mkdirSync(dir, { recursive: true });
     this.file = path.join(dir, 'raid-buddy.json');
-    let raw = {};
-    try { raw = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { /* первый запуск */ }
+    // Файл испортился (выключили свет во время записи) — берём копию с прошлого запуска, а не начинаем с нуля
+    const read = (f) => { try { const r = JSON.parse(fs.readFileSync(f, 'utf8')); return r && (r.settings || r.progress) ? r : null; } catch { return null; } };
+    const main = read(this.file), raw = main || read(this.file + '.bak') || {};
+    if (main) try { fs.copyFileSync(this.file, this.file + '.bak'); } catch { /* копия не критична */ }
     this.settings = { ...DEFAULT_SETTINGS, ...(raw.settings || {}) };
     // до версии 1.8.3 программа была только на русском: после обновления язык не меняем
     if (raw.settings && !raw.settings.lang) this.settings.lang = 'ru';
@@ -79,7 +91,27 @@ class Store {
     for (const mode of ['regular', 'pve']) {
       this.progress[mode] = { ...emptyProgress(), ...(this.progress[mode] || {}) };
     }
+    this.undo = raw.undo && raw.undo.progress ? raw.undo : null; // прогресс до последнего сброса или загрузки из файла
     this.saveTimer = null;
+  }
+
+  undoInfo() { return this.undo ? { t: this.undo.t, mode: this.undo.mode } : null; }
+  keepUndo(mode) { this.undo = { t: Date.now(), mode, progress: JSON.parse(JSON.stringify(this.progress)) }; }
+  backup(version) { return { app: 'raid-buddy', version, t: Date.now(), progress: this.progress }; }
+  // false — это не копия прогресса Raid Buddy
+  restore(b) {
+    const p = b && b.app === 'raid-buddy' && b.progress;
+    if (!p || typeof p !== 'object' || !(p.regular || p.pve)) return false;
+    this.keepUndo('all');
+    for (const mode of ['regular', 'pve']) if (p[mode]) this.progress[mode] = cleanProgress(p[mode]);
+    return true;
+  }
+  undoLast() {
+    if (!this.undo) return false;
+    const u = this.undo;
+    for (const mode of u.mode === 'all' ? ['regular', 'pve'] : [u.mode]) this.progress[mode] = cleanProgress(u.progress[mode]);
+    this.undo = null;
+    return true;
   }
 
   mode() { return this.settings.gameMode === 'pve' ? 'pve' : 'regular'; }
@@ -93,9 +125,9 @@ class Store {
   flush() {
     clearTimeout(this.saveTimer);
     const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify({ settings: this.settings, progress: this.progress }, null, 1));
+    fs.writeFileSync(tmp, JSON.stringify({ settings: this.settings, progress: this.progress, undo: this.undo || undefined }, null, 1));
     fs.renameSync(tmp, this.file);
   }
 }
 
-module.exports = { Store, DEFAULT_SETTINGS, emptyProgress, applyOps, newLootRaid };
+module.exports = { Store, cleanProgress, DEFAULT_SETTINGS, emptyProgress, applyOps, newLootRaid };

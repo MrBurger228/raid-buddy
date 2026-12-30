@@ -326,7 +326,7 @@ const ctx = {
     return {
       settings, progress: store.current(), raid: raidState(), status: gameStatus, update: updater ? updater.state() : null, phones,
       logs: logLines.slice(-60), remote, boot: BOOT_ID,
-      dataRev: (data.bundles[store.mode()] || {}).updated || null, version: app.getVersion(), squad: squad ? squad.state() : { active: false },
+      dataRev: (data.bundles[store.mode()] || {}).updated || null, version: app.getVersion(), undo: remote ? null : store.undoInfo(), squad: squad ? squad.state() : { active: false },
     };
   },
   patchProgress: (body) => {
@@ -337,16 +337,20 @@ const ctx = {
     applyOps(p, body.ops, ({ key, value, cascade }) => {
       if ((value === 'active' || value === 'done') && cascade !== false) markPrereqsDone(p, bundle, key);
     });
+    if (body.restore && !store.restore(body.restore)) throw new Error(T('Это не копия прогресса Raid Buddy'));
+    if (body.undo) store.undoLast();
     if (body.reset) {
       const { emptyProgress } = require('./store');
+      store.keepUndo(mode);
       // после сброса старые логи (например, прошлого вайпа) не должны вернуть квесты обратно
       const now = new Date(Date.now() - new Date().getTimezoneOffset() * 60e3).toISOString().slice(0, 23).replace('T', ' ');
       store.progress[mode] = { ...emptyProgress(), logCursor: now, logSince: now };
     }
     store.save();
     broadcast('progress', { progress: store.current() });
-    return { ok: true, progress: store.current() };
+    return { ok: true, progress: store.current(), undo: store.undoInfo() };
   },
+  backup: () => store.backup(app.getVersion()),
   patchSettings: async (body) => {
     const before = { ...store.settings };
     const allowed = ['lang', 'gameMode', 'autoGameMode', 'playerLevel', 'faction', 'logsPath', 'screenshotsPath', 'deleteScreenshots',

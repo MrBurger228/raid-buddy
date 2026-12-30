@@ -1,3 +1,20 @@
+**What's new in 1.9.0**
+
+A clearer app, especially on the phone: four main sections at the bottom and everything else under “More”, an item's price opens right after you tap it, and the raid plan follows the map you are on. “Items needed” starts with what your active quests need. You can now save your progress to a file and undo an accidental reset.
+
+**Что нового в 1.9.0**
+
+- **Телефон: меню больше не нужно листать.** Внизу «Обзор», «Карта», «Квесты» и «Цены», остальные разделы под кнопкой «Ещё».
+- **Телефон: цена открывается сразу после нажатия на предмет.** Раньше подробности были под списком, и их было не видно. Заголовки и вкладки занимают меньше места, план рейда стоит первым.
+- **«Обзор» в рейде показывает план той карты, где вы сейчас**, а не той, где больше задач.
+- **«Нужно найти» стало коротким.** Сверху то, что нужно для взятых квестов, деньги в конце, длинные списки свёрнуты. Количество можно ввести числом.
+- **Квесты:** видно, сколько целей сделано, что уже можно сдать и какой уровень торговца нужен. В «Каппе» написано, что нужно, чтобы взять «Коллекционера».
+- **Кнопка «На карте» сразу открывает окошко точки** с описанием и фото.
+- **Копия прогресса.** В «Настройках» его можно сохранить в файл и загрузить обратно, а случайный сброс отменить. Если файл программы испортится, она возьмёт копию с прошлого запуска.
+- «Цены» помнят последние предметы, которые вы смотрели. Подсказку «Где я?» на карте можно закрыть.
+- «Сборка оружия» находит калибр и как «5.45x39», и как «5,45х39». Исправлены калибры .50 AE, .308 ME и РШ-12.
+- У боссов убраны служебные названия мест вроде «2ScavPort29».
+
 **What's new in 1.8.8**
 
 A full check of the app. The open map now updates its marks by itself when new game data arrives, incomplete data no longer replaces good data, and quests that name an extract or a transit mark it on the map. Lists and tables on the phone no longer overlap or slide sideways.
